@@ -596,6 +596,16 @@
   .chip.failed { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); font-weight: 700; }
   .chip.skipped, .chip.cancelled, .chip.locked { opacity: .6; text-decoration: line-through; }
   .node-card.running { box-shadow: 0 0 0 3px var(--primary), 0 0 18px var(--primary); }
+  .sw-row { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; cursor: pointer; }
+  .sw-row.sub { margin-left: 26px; }
+  .sw-row input { position: absolute; opacity: 0; pointer-events: none; }
+  .sw-track { flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--border); position: relative; transition: background .15s; margin-top: 1px; }
+  .sw-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .sw-row input:checked + .sw-track { background: var(--primary); }
+  .sw-row input:checked + .sw-track::after { left: 18px; }
+  .sw-row input:focus-visible + .sw-track { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .sw-row.off { opacity: .55; cursor: not-allowed; }
+  .sw-text b { display: block; font-size: 13px; } .sw-text span { font-size: 11px; color: var(--text-muted); }
   /* Shared tokens (ui.css) win over the editor's own palette so every page matches. */
   .grp-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin: 0 2px 0 6px; }
   .btn-group + .btn-group { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--panel-border); }
@@ -1129,6 +1139,41 @@ function fillFilePicker(sel, files, fam, current, showAll) {
   if (!showAll) { const more = document.createElement("option"); more.value = "__all__"; more.textContent = "Show every file..."; sel.appendChild(more); }
 }
 
+// Detect box: switches for the detectors instead of a mode drop-down (the saved value is still "mode")
+function detectState(mode) {
+  const m = mode || "one_model";
+  return { m1: m !== "second_only", m2: m !== "one_model", checker: m === "primary_checker" };
+}
+function buildDetectToggles(n, onChange) {
+  const st = detectState(n.params.mode);
+  const wrap = document.createElement("div");
+  wrap.className = "form-group";
+  const set = (m1, m2, checker) => onChange(m1 && m2 ? (checker ? "primary_checker" : "two_models") : m2 ? "second_only" : "one_model");
+  const row = (title, sub, checked, disabled, onToggle, cls) => {
+    const l = document.createElement("label");
+    l.className = "sw-row" + (cls ? " " + cls : "") + (disabled ? " off" : "");
+    const inp = document.createElement("input"); inp.type = "checkbox"; inp.checked = checked; inp.disabled = disabled;
+    inp.onchange = () => onToggle(inp.checked);
+    const tr = document.createElement("span"); tr.className = "sw-track";
+    const tx = document.createElement("span"); tx.className = "sw-text"; tx.innerHTML = `<b>${title}</b><span>${sub}</span>`;
+    l.append(inp, tr, tx);
+    return l;
+  };
+  wrap.append(
+    row("Model 1: general model", "The detection config below. Good at cars, buses, trucks, two-wheelers.", st.m1, st.m1 && !st.m2, (on) => set(on, st.m2, st.checker)),
+    row("Model 2: UVH-26", "Trained on Indian traffic, has an auto-rickshaw class.", st.m2, st.m2 && !st.m1, (on) => set(st.m1, on, st.checker)),
+  );
+  if (st.m1 && st.m2) {
+    wrap.append(row("Model 2 decides, Model 1 only checks", "On: Model 2's boxes are the result and Model 1 adds review flags. Off: both are fused with weights.",
+                    st.checker, false, (on) => set(true, true, on), "sub"));
+    const note = document.createElement("div");
+    note.style.cssText = "font-size:11px; color:var(--text-muted); margin:2px 0 4px 0;";
+    note.textContent = "Both models run on every frame: slower than one. Needs the fusion settings below. Use a new slot name to keep an earlier run.";
+    wrap.append(note);
+  }
+  return wrap;
+}
+
 // Inspector Rendering
 function renderInspector() {
   const panel = document.getElementById("inspectorBody");
@@ -1219,6 +1264,11 @@ function renderInspector() {
 
   const schema = t.param_schema || {};
   for (const [key, field] of Object.entries(schema)) {
+    if (n.type === "detect") {
+      if (key === "mode") { panel.appendChild(buildDetectToggles(n, (v) => { onParamChange("mode", v); renderInspector(); })); continue; }
+      const dm = detectState(n.params.mode);
+      if ((key === "config" && !dm.m1) || (key === "config2" && !dm.m2) || (key === "ensemble" && !(dm.m1 && dm.m2))) continue;
+    }
     const grp = document.createElement("div");
     grp.className = "form-group";
     const lbl = document.createElement("label");
