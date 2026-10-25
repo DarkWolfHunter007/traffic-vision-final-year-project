@@ -165,3 +165,43 @@ def test_emission_class_without_category_is_a_gap():
         {"method_id": "m", "class_to_category": {}}, __import__("pattom.register").register.Register.load(),
         "s", 900)
     assert rows == [] and any("tractor" in g for g in gaps)
+
+
+REPORT_FORMULA = {"formula_version": "t", "approved": False,
+                  "bands": [{"name": "light", "upper": 0.25}, {"name": "moderate", "upper": 0.5},
+                            {"name": "heavy", "upper": 0.75}, {"name": "severe"}],
+                  "indicators": [
+                      {"column": "vc_ratio", "normalisation": "reference", "reference": 1.0, "weight": 1 / 3},
+                      {"column": "max_queue_length_m", "normalisation": "capped_ratio",
+                       "reference_column": "queue_space_m", "weight": 1 / 3},
+                      {"column": "mean_stopped_delay_s", "normalisation": "capped_ratio",
+                       "reference_column": "cycle_s", "weight": 1 / 3}]}
+
+
+def test_congestion_report_formula_hand_check():
+    # x1 = min(0.6, 1) = 0.6; x2 = 20/80 = 0.25; x3 = min(150/100, 1) = 1.0 (capped)
+    rows = [{"approach": "north", "vc_ratio": "0.6", "max_queue_length_m": "20", "queue_space_m": "80",
+             "mean_stopped_delay_s": "150", "cycle_s": "100"},
+            {"approach": "east", "vc_ratio": "0.1", "max_queue_length_m": "5", "queue_space_m": "",
+             "mean_stopped_delay_s": "10", "cycle_s": "100"}]
+    out, notes = congestion.compute(rows, REPORT_FORMULA)
+    assert float(out[0]["congestion_index"]) == pytest.approx((0.6 + 0.25 + 1.0) / 3, abs=1e-4)
+    assert out[0]["congestion_band"] == "heavy"
+    assert out[1]["congestion_index"] == "" and out[1]["congestion_band"] == ""   # missing L: gap, not filled
+    assert notes
+
+
+def test_congestion_sensitivity_and_band_validation(tmp_path):
+    rows = [{"approach": "a", "vc_ratio": "0.9", "max_queue_length_m": "10", "queue_space_m": "100",
+             "mean_stopped_delay_s": "20", "cycle_s": "100"},
+            {"approach": "b", "vc_ratio": "0.4", "max_queue_length_m": "60", "queue_space_m": "100",
+             "mean_stopped_delay_s": "70", "cycle_s": "100"}]
+    sens = congestion.weight_sensitivity(rows, REPORT_FORMULA)
+    assert {r["scenario"] for r in sens} >= {"baseline", "vc_ratio=0.5"}
+    base = {r["approach"]: r["rank"] for r in sens if r["scenario"] == "baseline"}
+    assert base == {"b": 1, "a": 2}     # b: (0.4+0.6+0.7)/3 beats a: (0.9+0.1+0.2)/3
+    bad = dict(REPORT_FORMULA, bands=[{"name": "x", "upper": 0.8}, {"name": "y", "upper": 0.5}, {"name": "z"}])
+    f = tmp_path / "c.yaml"
+    f.write_text(yaml.safe_dump(bad))
+    with pytest.raises(ValueError):
+        congestion.load_formula(f)

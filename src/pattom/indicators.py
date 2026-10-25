@@ -20,7 +20,10 @@ Config file (configs/indicators.yaml):
     volume_line_type: arrival       # or stop_line
     effective_green: displayed_green
     approaches:
-      north: {width_m: 7.0, gradient_pct: 0.0, signal_head: N}
+      north: {width_m: 7.0, gradient_pct: 0.0, signal_head: N, queue_space_m: 80.0}
+
+queue_space_m is the measured length of the approach available for queueing (L in the
+congestion index, Q/L). It is optional here; without it the queue indicator has no value.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from pattom.runmeta import RunMetadata, sha256_file
 from pattom.signals import load_log, summary
 
 FIELDS = ["slot", "approach", "interval_start_s", "interval_end_s", "volume_pcu_h", "capacity_pcu_h",
-          "vc_ratio", "mean_stopped_delay_s", "max_queue_length_m", "green_s", "cycle_s", "pcu_table",
+          "vc_ratio", "mean_stopped_delay_s", "max_queue_length_m", "queue_space_m", "green_s", "cycle_s", "pcu_table",
           "capacity_source", "definition_version", "value_type"]
 GREEN_METHODS = ("displayed_green", "green_plus_amber_minus_lost")
 
@@ -126,7 +129,8 @@ def build(run_dir: Path, cfg: dict, signal_log: Path, register: Register) -> lis
             "interval_end_s": end, "volume_pcu_h": round(volume.value, 1),
             "capacity_pcu_h": round(capacity.value, 1), "vc_ratio": round(vc.value, 3),
             "mean_stopped_delay_s": d["mean_stopped_delay_s"] if d else "",
-            "max_queue_length_m": max(qs) if qs else "", "green_s": round(g, 2), "cycle_s": round(c, 2),
+            "max_queue_length_m": max(qs) if qs else "",
+            "queue_space_m": a.get("queue_space_m", ""), "green_s": round(g, 2), "cycle_s": round(c, 2),
             "pcu_table": cfg["pcu_table"], "capacity_source": "; ".join(capacity.sources),
             "definition_version": d["definition_version"] if d else "", "value_type": "derived",
         })

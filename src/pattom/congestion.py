@@ -13,6 +13,8 @@ value in [0, 1] (1 = most congested), and the weights w_i sum to 1.
 Normalisations offered:
     minmax     (x - min) / (max - min) over the rows of this table
     reference  x / reference, capped at 1 (e.g. V/C against 1.0)
+    capped_ratio  x / the same row's reference_column, capped at 1 (e.g. queue length
+               / approach length available for queueing; stopped delay / cycle time)
 direction: higher_is_worse (default for delay, queue, V/C) or higher_is_better
 (e.g. speed), which flips n to 1 - n.
 
@@ -36,7 +38,7 @@ import yaml
 
 from pattom.runmeta import RunMetadata, sha256_file
 
-NORMALISATIONS = ("minmax", "reference")
+NORMALISATIONS = ("minmax", "reference", "capped_ratio")
 DIRECTIONS = ("higher_is_worse", "higher_is_better")
 
 
@@ -55,13 +57,27 @@ def load_formula(path: Path) -> dict:
             raise ValueError(f"indicator {i.get('column')}: normalisation must be one of {NORMALISATIONS}")
         if i["normalisation"] == "reference" and not i.get("reference"):
             raise ValueError(f"indicator {i['column']}: reference normalisation needs a reference value")
+        if i["normalisation"] == "capped_ratio" and not i.get("reference_column"):
+            raise ValueError(f"indicator {i['column']}: capped_ratio needs a reference_column")
         i.setdefault("direction", "higher_is_worse")
         if i["direction"] not in DIRECTIONS:
             raise ValueError(f"indicator {i['column']}: direction must be one of {DIRECTIONS}")
     total = sum(float(i["weight"]) for i in inds)
     if not math.isclose(total, 1.0, abs_tol=1e-9):
         raise ValueError(f"weights sum to {total}, not 1")
+    bands = f.get("bands")
+    if bands is not None:
+        cuts = [float(b["upper"]) for b in bands[:-1]]
+        if cuts != sorted(cuts) or any(c <= 0 or c >= 1 for c in cuts) or "upper" in bands[-1]:
+            raise ValueError(f"{path}: bands must list increasing upper limits in (0, 1); the last band has none")
     return f
+
+
+def band_of(ci: float, bands: list[dict]) -> str:
+    for b in bands[:-1]:
+        if ci < float(b["upper"]):
+            return b["name"]
+    return bands[-1]["name"]
 
 
 def compute(rows: list[dict], formula: dict) -> tuple[list[dict], list[str]]:
@@ -69,7 +85,17 @@ def compute(rows: list[dict], formula: dict) -> tuple[list[dict], list[str]]:
     indicator get no index (reported, not filled)."""
     notes: list[str] = []
     cols = [i["column"] for i in formula["indicators"]]
-    usable = [r for r in rows if all(r.get(c) not in ("", None) for c in cols)]
+    def _ok(r: dict) -> bool:
+        for i in formula["indicators"]:
+            if r.get(i["column"]) in ("", None):
+                return False
+            if i["normalisation"] == "capped_ratio":
+                ref = r.get(i["reference_column"])
+                if ref in ("", None) or float(ref) <= 0:
+                    return False
+        return True
+
+    usable = [r for r in rows if _ok(r)]
     skipped = len(rows) - len(usable)
     if skipped:
         notes.append(f"{skipped} row(s) lack one of {cols} and have no index")
@@ -84,8 +110,8 @@ def compute(rows: list[dict], formula: dict) -> tuple[list[dict], list[str]]:
     out = []
     for r in rows:
         r = dict(r)
-        if any(r.get(c) in ("", None) for c in cols):
-            r.update({"congestion_index": "", "formula_version": formula["formula_version"],
+        if not _ok(r):
+            r.update({"congestion_index": "", "congestion_band": "", "formula_version": formula["formula_version"],
                       "formula_status": status})
             out.append(r)
             continue
@@ -95,16 +121,45 @@ def compute(rows: list[dict], formula: dict) -> tuple[list[dict], list[str]]:
             if i["normalisation"] == "minmax":
                 lo, hi = ranges[i["column"]]
                 n = (x - lo) / (hi - lo) if hi > lo else 0.0
+            elif i["normalisation"] == "capped_ratio":
+                n = min(x / float(r[i["reference_column"]]), 1.0)
             else:
                 n = min(x / float(i["reference"]), 1.0)
-            if i["direction"] == "higher_is_better":
+            if i.get("direction") == "higher_is_better":
                 n = 1.0 - n
             r[f"n_{i['column']}"] = round(n, 4)
             ci += float(i["weight"]) * n
-        r.update({"congestion_index": round(ci, 4), "formula_version": formula["formula_version"],
+        r.update({"congestion_index": round(ci, 4),
+                  "congestion_band": band_of(ci, formula["bands"]) if formula.get("bands") else "",
+                  "formula_version": formula["formula_version"],
                   "formula_status": status})
         out.append(r)
     return out, notes
+
+
+def weight_sensitivity(rows: list[dict], formula: dict, levels=(0.2, 0.5, 0.6)) -> list[dict]:
+    """Recomputes the index with each indicator's weight set to each level in
+    turn (the others share the rest equally), to show whether the ranking of
+    approaches changes. Rows without an index are left out."""
+    inds = formula["indicators"]
+    if len(inds) < 2:
+        return []
+    scenarios = [("baseline", [float(i["weight"]) for i in inds])]
+    for k, ind in enumerate(inds):
+        for lv in levels:
+            others = (1.0 - lv) / (len(inds) - 1)
+            scenarios.append((f"{ind['column']}={lv}", [lv if j == k else others for j in range(len(inds))]))
+    out = []
+    for name, ws in scenarios:
+        f2 = dict(formula)
+        f2["indicators"] = [dict(i, weight=w) for i, w in zip(inds, ws)]
+        res, _ = compute(rows, f2)
+        res = [r for r in res if r["congestion_index"] != ""]
+        res.sort(key=lambda r: -r["congestion_index"])
+        for rank, r in enumerate(res, 1):
+            out.append({"scenario": name, "approach": r["approach"], "interval_start_s": r.get("interval_start_s", ""),
+                        "congestion_index": r["congestion_index"], "rank": rank})
+    return out
 
 
 def run_congestion(indicators_csv: Path, formula_path: Path) -> Path:
@@ -120,6 +175,12 @@ def run_congestion(indicators_csv: Path, formula_path: Path) -> Path:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(out_rows)
+    sens = weight_sensitivity(rows, formula)
+    if sens:
+        with open(indicators_csv.parent / "congestion_sensitivity.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(sens[0].keys()))
+            w.writeheader()
+            w.writerows(sens)
     meta = json.loads((indicators_csv.parent / "indicators.run.json").read_text(encoding="utf-8"))
     RunMetadata(
         slot=meta["slot"], stage="G.congestion_index", video_file=meta["video_file"],
