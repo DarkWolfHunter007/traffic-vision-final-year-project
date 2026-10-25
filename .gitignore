@@ -34,3 +34,5 @@ configs/sumo.yaml
 configs/flowtest/
 live_preview*.jpg
 *.csv.bak
+
+configs/detection_ensemble.yaml
