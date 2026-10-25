@@ -1,5 +1,6 @@
 import json
 import threading
+from pathlib import Path
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -105,3 +106,28 @@ def test_config_save_api(editor_server, tmp_path):
         if full_path.exists():
             full_path.unlink()
 
+
+
+def test_preview_follows_the_cfr_settings_not_the_last_run(tmp_path, monkeypatch):
+    from pattom.graph import server
+
+    monkeypatch.setattr(server, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(server, "CACHE_DIR", tmp_path / "cache")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "detect.cache.json").write_text(
+        json.dumps({"outputs": {"detections": str(tmp_path / "runs/test/old/detections.csv")}}), encoding="utf-8")
+    for name in ("old", "new"):
+        (tmp_path / "data/cfr").mkdir(parents=True, exist_ok=True)
+        (tmp_path / f"data/cfr/{name}.mp4").write_bytes(b"x")
+        (tmp_path / f"runs/test/{name}").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runs/test/old/detections.csv").write_text("frame\n", encoding="utf-8")
+
+    def spec(out):
+        return {"nodes": {"cfr": {"type": "cfr", "params": {"video": "x.mov", "out": out, "slot": "test"}},
+                          "detect": {"type": "detect", "params": {"slot": "test"}}},
+                "edges": [{"from": "cfr.video", "to": "detect.video"}]}
+
+    got = server._get_node_outputs("detect", spec("data/cfr/old.mp4"))
+    assert got and Path(got["detections"]).parent.name == "old"
+    # cfr now points at a video that has no results: never show the old video's results (cache or not)
+    assert server._get_node_outputs("detect", spec("data/cfr/new.mp4")) is None

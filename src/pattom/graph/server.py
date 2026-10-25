@@ -203,7 +203,60 @@ class ExecutionManager:
 EXEC_MGR = ExecutionManager()
 
 
+_RUN_FILES = {"detect": ("detections", "detections.csv"), "track": ("tracks", "tracks.csv"),
+              "ground": ("tracks", "tracks_ground.csv"), "count": ("counts", "interval_counts.csv"),
+              "delay_queue": ("delays", "stopped_delay.csv"), "emissions": ("emissions", "emissions.csv"),
+              "indicators": ("indicators", "approach_indicators.csv"), "congestion": ("index", "congestion_index.csv"),
+              "results_report": ("report", "results_report.pdf")}
+
+
+def _upstream_video(node_id: str, spec: dict[str, Any], depth: int = 0) -> tuple[Path, str | None] | None:
+    """The video file (and slot) that the boxes before this one write, read from the graph's CURRENT settings."""
+    nodes = spec.get("nodes", {})
+    n = nodes.get(node_id) or {}
+    prm = n.get("params", {})
+    if n.get("type") in ("cfr", "undistort") and prm.get("out"):
+        out = Path(prm["out"])
+        return (out if out.is_absolute() else REPO_ROOT / out), prm.get("slot")
+    if depth > 20:
+        return None
+    for e in spec.get("edges", []):
+        if str(e.get("to", "")).startswith(f"{node_id}."):
+            found = _upstream_video(str(e["from"]).split(".")[0], spec, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def _outputs_from_settings(node_id: str, spec: dict[str, Any]) -> dict[str, str] | None:
+    """What this box produced for the video its upstream cfr box is set to now, so a preview follows the
+    settings on screen and not whichever run happened last."""
+    n = (spec.get("nodes") or {}).get(node_id)
+    if not n:
+        return None
+    t, prm = n.get("type"), n.get("params", {})
+    if t in ("cfr", "undistort"):
+        out = Path(prm["out"]) if prm.get("out") else None
+        out = out if out is None or out.is_absolute() else REPO_ROOT / out
+        return {"video": str(out)} if out and out.is_file() else {}
+    if t not in _RUN_FILES:
+        return None
+    up = _upstream_video(node_id, spec)
+    if not up:
+        return None
+    video, slot_up = up
+    folder = REPO_ROOT / "runs" / (prm.get("slot") or slot_up or "test") / video.stem
+    key, name = _RUN_FILES[t]
+    return {key: str(folder / name)} if (folder / name).is_file() else {}  # {} = known video, nothing made for it yet
+
+
 def _get_node_outputs(node_id: str, spec: dict[str, Any] | None = None) -> dict[str, str] | None:
+    # 0. From the graph's current settings (the video the cfr box is set to now)
+    if spec:
+        current = _outputs_from_settings(node_id, spec)
+        if current is not None:
+            return current or None  # never show another video's results when this one has none yet
+
     # 1. From active execution
     with EXEC_MGR.lock:
         if node_id in EXEC_MGR.outputs:
@@ -263,6 +316,10 @@ def generate_node_preview(node_id: str, spec: dict[str, Any] | None = None) -> d
     outputs = _get_node_outputs(node_id, spec)
 
     if not outputs and not (node_type in ("cfr", "undistort") and params.get("video")):
+        up = _upstream_video(node_id, spec) if spec else None
+        if up:
+            return {"ready": False, "node_id": node_id, "message": f"Nothing has been made yet for the video this graph is set to use ({up[0].name}). "
+                    "Run this box (or Run up to selected), then open Preview again."}
         return {"ready": False, "node_id": node_id, "message": "Node has not produced outputs yet"}
 
     res: dict[str, Any] = {"ready": True, "node_id": node_id, "type": node_type}
