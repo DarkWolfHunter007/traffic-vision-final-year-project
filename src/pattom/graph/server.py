@@ -539,7 +539,7 @@ def generate_node_preview(node_id: str, spec: dict[str, Any] | None = None) -> d
                 flags = list(csv.DictReader(f))
             from pattom import corrections as corr
 
-            saved = corr.load(base.name)
+            saved = corr.load(base.name, None, corr.tracks_hash(base))
             for fl in flags:
                 fl["crop_url"] = _media_rel(str(base / fl["crop"]))
                 c = saved.get(int(fl["track_id"]))

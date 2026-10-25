@@ -29,7 +29,7 @@ from pattom.paths import REPO_ROOT
 
 CLASSES = ("two_wheeler", "auto_rickshaw", "car", "bus", "truck")  # order = YOLO class ids
 ACTIONS = ("set_class", "not_vehicle", "confirmed")
-FIELDS = ["video", "track_id", "action", "new_class", "original_class", "flag_id", "saved_at", "note"]
+FIELDS = ["video", "track_id", "action", "new_class", "original_class", "flag_id", "saved_at", "note", "tracks_sha256"]
 DEFAULT_FILE = REPO_ROOT / "labels" / "track_corrections.csv"
 EXPORT_DIR = REPO_ROOT / "labels" / "yolo_corrections"
 
@@ -65,9 +65,19 @@ def _log(path: Path, row: dict[str, str]) -> None:
         w.writerow(row)
 
 
-def load(video: str, file: Path | None = None) -> dict[int, dict[str, str]]:
-    """Current corrections for one video (the run folder name), by track id."""
-    return {int(r["track_id"]): r for r in _read(file or DEFAULT_FILE) if r["video"] == video}
+def tracks_hash(run_dir: Path) -> str:
+    """Track ids belong to one tracking run: a decision is only valid for the tracks.csv it was made on."""
+    from pattom.runmeta import sha256_file
+
+    p = run_dir / "tracks.csv"
+    return sha256_file(p) if p.is_file() else ""
+
+
+def load(video: str, file: Path | None = None, tracks_sha: str | None = None) -> dict[int, dict[str, str]]:
+    """Current corrections for one video (the run folder name), by track id. With tracks_sha, only those made on
+    that exact tracks.csv (after detection or tracking is rerun the track ids mean something else)."""
+    return {int(r["track_id"]): r for r in _read(file or DEFAULT_FILE)
+            if r["video"] == video and (tracks_sha is None or r.get("tracks_sha256", "") == tracks_sha)}
 
 
 def _summary_class(run_dir: Path, track_id: int) -> str:
@@ -89,7 +99,8 @@ def save(run_dir: Path, track_id: int, action: str, new_class: str = "", flag_id
     original = _summary_class(run_dir, track_id)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     row = {"video": video, "track_id": str(track_id), "action": action, "new_class": new_class if action == "set_class" else "",
-           "original_class": original, "flag_id": str(flag_id), "saved_at": stamp, "note": note}
+           "original_class": original, "flag_id": str(flag_id), "saved_at": stamp, "note": note,
+           "tracks_sha256": tracks_hash(run_dir)}
     rows = [r for r in _read(file) if not (r["video"] == video and int(r["track_id"]) == track_id)]
     if action != "undo":
         rows.append(row)
@@ -104,13 +115,15 @@ def apply_to_run(tracks_csv: Path, file: Path | None = None) -> dict[str, int]:
     Removes stale outputs when this video has no corrections, so an old decision never lingers."""
     run_dir = tracks_csv.parent
     corrected, applied = run_dir / "track_summary_corrected.csv", run_dir / "corrections_applied.csv"
-    mine = load(run_dir.name, file)
+    sha = tracks_hash(run_dir)
+    mine = load(run_dir.name, file, sha)
+    stale = len(load(run_dir.name, file)) - len(mine)
     if not mine:
         for p in (corrected, applied):
             p.unlink(missing_ok=True)
-        return {"reclassified": 0, "removed": 0, "confirmed": 0}
+        return {"reclassified": 0, "removed": 0, "confirmed": 0, "not_applied_other_tracking_run": stale}
     summary = _read(run_dir / "track_summary.csv")
-    out, log, n = [], [], {"reclassified": 0, "removed": 0, "confirmed": 0}
+    out, log, n = [], [], {"reclassified": 0, "removed": 0, "confirmed": 0, "not_applied_other_tracking_run": stale}
     for r in summary:
         tid = int(r["track_id"])
         c = mine.get(tid)
@@ -136,7 +149,7 @@ def apply_to_run(tracks_csv: Path, file: Path | None = None) -> dict[str, int]:
 
 
 def removed_tracks(run_dir: Path, file: Path | None = None) -> set[int]:
-    return {t for t, c in load(run_dir.name, file).items() if c["action"] == "not_vehicle"}
+    return {t for t, c in load(run_dir.name, file, tracks_hash(run_dir)).items() if c["action"] == "not_vehicle"}
 
 
 def summary_path(folder: Path) -> Path:
@@ -151,9 +164,9 @@ def summary_path(folder: Path) -> Path:
 def export_yolo(run_dir: Path, video_path: Path, out_dir: Path | None = None, file: Path | None = None) -> dict[str, int | str]:
     """Full-frame images and YOLO label files for the frames of reviewed tracks. Does not train anything."""
     out_dir = out_dir or EXPORT_DIR
-    mine = load(run_dir.name, file)
+    mine = load(run_dir.name, file, tracks_hash(run_dir))
     if not mine:
-        raise CorrectionError("No corrections saved for this video yet.")
+        raise CorrectionError("No corrections saved for this video's current tracking run yet.")
     flags = {int(f["track_id"]): f for f in _read(run_dir / "review" / "review_flags.csv")}
     frames: dict[int, set[int]] = {}
     for tid in mine:

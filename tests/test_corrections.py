@@ -55,7 +55,7 @@ def test_apply_writes_a_corrected_summary_and_leaves_originals(run):
     corr.save(d, 1, "set_class", "truck", file=file)
     corr.save(d, 2, "not_vehicle", file=file)
     n = corr.apply_to_run(d / "tracks_ground.csv", file)
-    assert n == {"reclassified": 1, "removed": 1, "confirmed": 0}
+    assert (n["reclassified"], n["removed"], n["confirmed"], n["not_applied_other_tracking_run"]) == (1, 1, 0, 0)
     rows = {r["track_id"]: r["majority_class"] for r in csv.DictReader(open(d / "track_summary_corrected.csv", encoding="utf-8"))}
     assert rows == {"1": "truck", "3": "car"}
     assert corr.summary_path(d).name == "track_summary_corrected.csv"
@@ -86,3 +86,14 @@ def test_export_yolo_writes_images_and_labels_with_the_corrections(run, tmp_path
     assert "names:" in (out / "data.yaml").read_text(encoding="utf-8")
     reviewed = {r["track_id"]: r["reviewed"] for r in csv.DictReader(open(out / "manifest.csv", encoding="utf-8"))}
     assert reviewed == {"1": "yes", "3": "no"}                                     # unchecked boxes are marked as such
+
+
+def test_corrections_made_on_an_earlier_tracking_run_are_not_applied(run):
+    d, file = run
+    corr.save(d, 1, "set_class", "truck", file=file)
+    assert corr.apply_to_run(d / "tracks_ground.csv", file)["reclassified"] == 1
+    with open(d / "tracks.csv", "a", encoding="utf-8") as f:           # detection or tracking was rerun: new tracks.csv
+        f.write("1,0.0,9,car,0.9,0,0,5,5\n")
+    n = corr.apply_to_run(d / "tracks_ground.csv", file)
+    assert n["reclassified"] == 0 and n["not_applied_other_tracking_run"] == 1
+    assert corr.summary_path(d).name == "track_summary.csv"
