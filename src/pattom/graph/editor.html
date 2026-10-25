@@ -1485,11 +1485,22 @@ function openPreviewModal(nodeId) {
 
     // Results sheet: the PDF is shown in the pane (the Download button above saves it)
     if (data.type === "results_report" && data.pdf_url) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "flex:1; display:flex; flex-direction:column; min-height:0;";
+      const note = document.createElement("div");
+      note.style.cssText = "padding:6px 14px; font-size:12px; color:var(--text-muted); display:flex; gap:12px; align-items:center; flex-wrap:wrap;";
+      note.innerHTML = `<a href="${data.pdf_url}" target="_blank" style="color:var(--primary); font-weight:600;">Open the PDF in a new tab</a><span>If the page below stays blank, your browser is set to download PDFs instead of showing them: use this link or the Download button.</span>`;
       const frame = document.createElement("iframe");
       frame.src = data.pdf_url + "#view=FitH";
       frame.title = "Results sheet (PDF)";
-      frame.style.cssText = "flex:1; width:100%; min-height:70vh; border:0; background:#fff;";
-      body.appendChild(frame);
+      frame.style.cssText = "flex:1; width:100%; min-height:60vh; border:0; background:#fff;";
+      wrap.append(note, frame);
+      body.appendChild(wrap);
+      return;
+    }
+
+    if (data.type === "results_report" && !data.pdf_url) {
+      body.innerHTML = `<div style="padding:20px;color:var(--warn);">The Results sheet has not been made yet. Select this box, press "Run up to selected", then open Preview again.</div>`;
       return;
     }
 
@@ -2018,6 +2029,7 @@ document.getElementById("presetBtn").onclick = () => {
       indicators: { type: "indicators", params: { config: "configs/indicators.yaml" }, pos: [1340, 40] },
       emissions: { type: "emissions", params: { config: "configs/emissions.yaml" }, pos: [1340, 190] },
       congestion: { type: "congestion", params: { formula: "configs/congestion.yaml" }, pos: [1600, 40] },
+      results_report: { type: "results_report", params: { config: "configs/indicators.yaml", signal_log: "configs/signal_log.csv", formula: "configs/congestion.yaml" }, pos: [1600, 190] },
       problems: { type: "problems", params: { config: "configs/decision.yaml" }, pos: [1860, 40] },
       alternatives: { type: "alternatives", params: { config: "configs/decision.yaml", signal_log: "configs/signal_log.csv" }, pos: [2120, 40] },
       pre_sumo: { type: "pre_sumo", params: { config: "configs/decision.yaml" }, pos: [2380, 40] },
@@ -2039,6 +2051,7 @@ document.getElementById("presetBtn").onclick = () => {
       { from: "delay_queue.delays", to: "emissions.delays" },
       { from: "indicators.indicators", to: "congestion.indicators" },
       { from: "congestion.index", to: "problems.index" },
+      { from: "congestion.index", to: "results_report.index" },
       { from: "emissions.emissions", to: "problems.emissions" },
       { from: "problems.problems", to: "alternatives.problems" },
       { from: "alternatives.alternatives", to: "pre_sumo.alternatives" },
