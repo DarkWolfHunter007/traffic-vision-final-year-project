@@ -3,514 +3,798 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pattom Calibrate</title>
+<title>Calibrate camera - Pattom</title>
+<link rel="stylesheet" href="/ui.css">
 <style>
-  :root {
-    --bg: #0b1120; --panel: #111a2e; --panel2: #18233d; --border: #26334f;
-    --text: #e6edf7; --muted: #8b9bb8; --primary: #3b82f6; --ok: #10b981; --bad: #ef4444; --warn: #f59e0b;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, "Segoe UI", sans-serif; height: 100vh; display: flex; flex-direction: column; }
-  header { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  header h1 { font-size: 14px; margin: 0 10px 0 0; }
-  a { color: var(--primary); }
-  button, select, input { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 5px 9px; font: inherit; }
-  button { cursor: pointer; }
-  button:hover { border-color: var(--primary); }
-  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-  button.danger { color: var(--bad); }
-  button.small { padding: 2px 7px; font-size: 11px; }
-  input[type=number] { width: 90px; }
-  input[type=text] { width: 130px; }
   main { flex: 1; display: flex; min-height: 0; }
-  #stage { flex: 1; overflow: auto; position: relative; background: #000; }
+  #stageCol { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #05080f; }
+  .stagebar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .stagebar label.field { font-size: 12px; }
+  .stagebar input[type=number] { width: 80px; }
+  #coord { margin-left: auto; font: 12px ui-monospace, Consolas, monospace; color: var(--text-2); }
+  #stage { flex: 1; overflow: auto; position: relative; }
   #wrap { position: relative; display: inline-block; }
   #img, #over { display: block; }
   #over { position: absolute; left: 0; top: 0; cursor: crosshair; }
-  #side { width: 400px; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
-  .tabs { display: flex; border-bottom: 1px solid var(--border); }
-  .tab { flex: 1; padding: 8px 4px; text-align: center; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; font-size: 12px; }
-  .tab.active { color: var(--text); border-bottom-color: var(--primary); }
-  .pane { display: none; padding: 12px; overflow-y: auto; flex: 1; }
+  #bannerWrap { position: sticky; top: 0; left: 0; height: 0; z-index: 5; }
+  #banner { position: absolute; top: 8px; left: 8px; display: none; width: max-content; max-width: calc(100% - 16px);
+    background: var(--warn-soft); color: var(--text); border: 2px solid var(--warn); border-radius: 8px; padding: 8px 12px; gap: 12px; align-items: center; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  #banner.on { display: flex; }
+  #banner b { color: var(--warn); }
+  #empty { position: absolute; inset: 0; display: grid; place-items: center; color: #9fb0cf; text-align: center; padding: 20px; }
+
+  #side { width: 440px; flex: none; background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 10px 10px 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .step { text-align: left; border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; background: transparent; padding: 6px 6px 8px; min-height: 0; display: grid; gap: 2px; }
+  .step:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; border-bottom-color: var(--border); }
+  .step[aria-selected="true"] { border-bottom-color: var(--primary); background: var(--primary-soft); }
+  .step .t { font-weight: 700; font-size: 13px; }
+  .step .s { font-size: 11px; color: var(--text-2); }
+  .step .s.ok { color: var(--ok); } .step .s.warn { color: var(--warn); font-weight: 700; }
+  #scroll { flex: 1; overflow-y: auto; min-height: 0; }
+  .pane { display: none; padding: 14px; }
+  td label.small { white-space: nowrap; } td .small input[type=number] { width: 70px; }
   .pane.active { display: block; }
-  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 10px; }
-  .card h3 { margin: 0 0 6px; font-size: 12px; }
-  .hint { color: var(--muted); font-size: 12px; }
-  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
-  table { border-collapse: collapse; width: 100%; font-size: 12px; }
-  td, th { border-bottom: 1px solid var(--border); padding: 3px 4px; text-align: left; }
-  td input, td select { width: 100%; padding: 2px 4px; }
-  #status { padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; min-height: 34px; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-  .badge { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(245,158,11,.18); color: var(--warn); }
-  .active-mode { outline: 2px solid var(--warn); }
+  .pane h2 { font-size: 17px; margin-bottom: 4px; }
+  .pane .lead { color: var(--text-2); margin: 0 0 12px; }
+  .sec { margin-bottom: 14px; }
+  .sec-h { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .sec-h .num { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--primary); color: var(--primary-text); font-weight: 700; font-size: 13px; }
+  .sec-h h3 { font-size: 14px; }
+  .checks { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+  .checks li::before { content: "○"; display: inline-block; width: 20px; color: var(--text-2); }
+  .checks li.ok::before { content: "✔"; color: var(--ok); } .checks li.ok { color: var(--ok); }
+  .checks li.bad::before { content: "✖"; color: var(--bad); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 6px 0; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  #reliab ul { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+  fieldset.lockable { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset.lockable:disabled { opacity: .62; }
+  .lockbar { margin: 0 0 10px; } .lockbar .note { margin: 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  #draftBar { margin: 14px 14px 0; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; border: 1px solid rgba(0,0,0,.4); }
+  .acard { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 10px; background: var(--surface); }
+  .acard h4 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; margin-bottom: 6px; }
+  .kv dt { color: var(--text-2); } .kv dd { margin: 0; }
+  .radio-card { display: flex; gap: 8px; align-items: start; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-top: 6px; cursor: pointer; }
+  .radio-card:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); }
+  .radio-card b { display: block; font-size: 13px; } .radio-card span { font-size: 12px; color: var(--text-2); }
+  @media (max-width: 900px) { main { flex-direction: column; } #side { width: 100%; border-left: 0; border-top: 1px solid var(--border); max-height: 55vh; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>Calibrate</h1>
-  <label>Video <select id="video"></select></label>
-  <label>Second <input type="number" id="t" value="1" min="0" step="0.5"></label>
-  <button id="load" class="primary">Show frame</button>
-  <label>Zoom <select id="zoom"><option value="0.25">25%</option><option value="0.5" selected>50%</option><option value="0.75">75%</option><option value="1">100%</option></select></label>
-  <span class="hint" id="coord"></span>
-  <span style="flex:1"></span>
-  <a href="/" target="_self">Back to the pipeline editor</a>
-</header>
 <main>
-  <div id="stage"><div id="wrap"><img id="img" alt=""><canvas id="over"></canvas></div></div>
-  <div id="side">
-    <div class="tabs">
-      <div class="tab active" data-tab="ground">1 Ground points</div>
-      <div class="tab" data-tab="lines">2 Counting lines</div>
-      <div class="tab" data-tab="areas">3 Approach areas</div>
-      <div class="tab" data-tab="widths">4 Road widths</div>
+  <section id="stageCol" aria-label="Video frame">
+    <div class="stagebar">
+      <label class="field">Video<select id="video"></select></label>
+      <label class="field">Moment (seconds)<input type="number" id="t" value="1" min="0" step="0.5"></label>
+      <button id="load" class="primary">Show this frame</button>
+      <label class="field">Zoom<select id="zoom"><option value="fit" selected>Fit to window</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option></select></label>
+      <span id="coord" aria-hidden="true"></span>
+    </div>
+    <div id="stage">
+      <div id="bannerWrap"><div id="banner" role="status"></div></div>
+      <div id="wrap"><img id="img" alt="Video frame to calibrate"><canvas id="over" aria-label="Click on the frame to place points"></canvas></div>
+      <div id="empty">Pick a video and press “Show this frame”.<br>Choose a moment where the road is clear and the markings are easy to see.</div>
+    </div>
+  </section>
+
+  <aside id="side">
+    <div class="steps" role="tablist" aria-label="Calibration steps">
+      <button class="step" role="tab" data-tab="ground" aria-selected="true"><span class="t">1 Distances</span><span class="s" id="st-ground"></span></button>
+      <button class="step" role="tab" data-tab="lines" aria-selected="false"><span class="t">2 Count lines</span><span class="s" id="st-lines"></span></button>
+      <button class="step" role="tab" data-tab="areas" aria-selected="false"><span class="t">3 Queue areas</span><span class="s" id="st-areas"></span></button>
+      <button class="step" role="tab" data-tab="widths" aria-selected="false"><span class="t">4 Road widths</span><span class="s" id="st-widths"></span></button>
     </div>
 
-    <div class="pane active" id="pane-ground">
-      <div class="card">
-        <h3>What this does</h3>
-        <div class="hint">Tell the program how pixels in the video match real metres on the road. Click spots on the ground that you also measured with a tape. Nothing is guessed: the numbers you type are the numbers used.</div>
+    <div id="scroll">
+    <div id="draftBar" class="note warn" hidden><b>Unsaved work restored.</b> This browser kept your edits from last time. <button id="discardDraft" class="sm">Discard and reload the saved version</button></div>
+    <!-- STEP 1 -->
+    <div class="pane active" id="pane-ground" role="tabpanel">
+      <h2>Step 1 · Tell the program real distances</h2>
+      <p class="lead">The video only has pixels. To get metres, mark a few spots on the road that you measured with a tape, and type the tape distances. Nothing is guessed: the numbers you type are the numbers used.</p>
+      <div class="lockbar" id="lb-ground"></div><fieldset class="lockable" id="fs-ground">
+
+      <div id="manualBanner" class="note warn" hidden>
+        <b>Some points were loaded from your saved file</b> in the old “x, y metres” form (shown with x and y boxes). You can keep editing them, or start again with simple tape distances.
+        <div class="row"><button id="startOver" class="sm">Start again with tape distances</button></div>
       </div>
-      <div class="card">
-        <h3>A. A rectangle on the road</h3>
-        <div class="hint">Pick a rectangle you know the sides of (for example a zebra block). Press Start, then click its 4 corners in order, going around.</div>
-        <div class="row">
-          <label>Side 1→2 (m) <input type="number" id="rectA" step="0.01" min="0"></label>
-          <label>Side 2→3 (m) <input type="number" id="rectB" step="0.01" min="0"></label>
-        </div>
-        <button id="rectBtn">Start: click 4 corners</button>
-      </div>
-      <div class="card">
-        <h3>B. Check with a tape distance (needed)</h3>
-        <div class="hint">Click two ground spots, then type the tape distance between them. This is never used to fit the mapping; it tests it.</div>
-        <div class="row"><label>Distance (m) <input type="number" id="distM" step="0.01" min="0"></label></div>
-        <button id="distBtn">Start: click 2 spots</button>
-      </div>
-      <div class="card">
-        <h3>Or: single points spread across the junction</h3>
-        <div class="hint">Better than one small rectangle: pick 4 or more features far apart (stop-line corner, median tip, kerb corner). Type the point's position in metres in your own site grid, press Add point, then click it.</div>
-        <div class="row">
-          <label>x (m) <input type="number" id="ptX" step="0.01"></label>
-          <label>y (m) <input type="number" id="ptY" step="0.01"></label>
-          <label>Role <select id="ptRole"><option value="fit">fit</option><option value="check">check</option></select></label>
-        </div>
-        <button id="ptBtn">Add point: click it</button>
-      </div>
-      <div class="card">
-        <h3>C. Area where the mapping is valid</h3>
-        <div class="hint">Click the corners of the road area around your spots, then press Finish area.</div>
-        <div class="row"><button id="zoneBtn">Start area</button><button id="zoneDone">Finish area</button><button id="zoneClear" class="danger small">Clear</button></div>
-      </div>
-      <div class="card">
-        <h3>Points</h3>
-        <table id="ptTable"></table>
-        <div class="hint">Change a metre value or role here if a click was off. Role "check" points are never used for the fit.</div>
-      </div>
-      <div class="card">
-        <h3>Tape checks</h3>
-        <table id="distTable"></table>
-      </div>
-      <div class="card">
-        <h3>Result</h3>
-        <div id="groundResult" class="hint">Add 4 corner points, one check and the valid area.</div>
-        <div class="row"><button id="saveGround" class="primary">Save ground points</button></div>
-      </div>
+
+      <section class="sec">
+        <div class="sec-h"><span class="num">1</span><h3>Mark points on the road</h3></div>
+        <p class="muted small" style="margin:0 0 6px">Pick clear spots that are spread out: stop-line corners, kerb corners, the tip of the median. Point <b>A</b> is where you start, <b>B</b> is a second spot, and every other point needs its tape distance to <b>both A and B</b>.</p>
+        <button id="ptBtn" class="primary">+ Add a point (then click it on the picture)</button>
+        <table class="data" id="ptTable" style="margin-top:8px"></table>
+        <div class="muted small" id="ptHelp"></div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-h"><span class="num">2</span><h3>Add a test measurement</h3></div>
+        <p class="muted small" style="margin:0 0 6px">Measure one more distance on the road, between two spots, <b>that you did not use above</b>. The program tests its own map against it. It is never used to build the map.</p>
+        <button id="distBtn">+ Add a test measurement (click 2 spots)</button>
+        <table class="data" id="distTable" style="margin-top:8px"></table>
+      </section>
+
+      <section class="sec">
+        <div class="sec-h"><span class="num">3</span><h3>Outline the trusted area</h3></div>
+        <p class="muted small" style="margin:0 0 6px">Draw around the stretch of road covered by your points. Distances are only trusted <b>inside</b> this outline.</p>
+        <div class="row" style="margin-top:0"><button id="zoneBtn">Draw the area</button><button id="zoneAll" title="Trust the whole video frame">Use the whole picture</button><span class="muted small" id="zoneInfo"></span></div>
+        <p class="muted small" style="margin:6px 0 0">“Whole picture” lets you place stop points and queue areas anywhere. Metres far from your tape points are less accurate, and anything above the horizon (sky, far buildings) is meaningless, so keep your work on the road. The colours below show where it is weakest.</p>
+      </section>
+
+      <section class="card" aria-live="polite">
+        <h3>Is the map ready?</h3>
+        <ul class="checks" id="checks"></ul>
+        <div id="groundResult" class="note" hidden></div>
+        <div id="reliab"></div>
+        <div class="row"><button id="saveGround" class="primary" disabled>Save step 1</button></div>
+        <div class="muted small" id="saveWhy" style="margin-top:6px"></div>
+      </section>
+      </fieldset>
     </div>
 
-    <div class="pane" id="pane-lines">
-      <div class="card"><div class="hint">Counting lines are drawn across the road. Click the start and the end of a line, then name it. The arrow shows which way counted vehicles move.</div></div>
-      <div class="card">
+    <!-- STEP 2 -->
+    <div class="pane" id="pane-lines" role="tabpanel">
+      <h2>Step 2 · Draw the counting lines</h2>
+      <p class="lead">A counting line is drawn across the road. Every vehicle that crosses it is counted. Draw one line, give it a name, then repeat for each place you want to count.</p>
+      <div class="lockbar" id="lb-lines"></div><fieldset class="lockable" id="fs-lines">
+      <section class="card">
+        <h3>New line</h3>
         <div class="row">
-          <label>Name <input type="text" id="lnName" placeholder="N_arrival"></label>
-          <label>Type <select id="lnType"><option value="arrival">arrival (upstream, demand)</option><option value="stop_line">stop_line (discharge)</option><option value="exit">exit</option></select></label>
+          <label class="field">Which road?<select id="lnApp"></select></label>
         </div>
+        <fieldset style="border:0;padding:0;margin:10px 0 0" id="lnTypes">
+          <legend class="small muted" style="padding:0">What should this line count?</legend>
+          <label class="radio-card"><input type="radio" name="lnType" value="arrival" checked><div><b>Arrival line</b><span>Upstream, before the queue. Counts how many vehicles arrive (demand).</span></div></label>
+          <label class="radio-card"><input type="radio" name="lnType" value="stop_line"><div><b>Stop line</b><span>At the stop line. Counts how many vehicles get through each green (discharge).</span></div></label>
+          <label class="radio-card"><input type="radio" name="lnType" value="exit"><div><b>Exit line</b><span>Where vehicles leave the junction on the far side.</span></div></label>
+        </fieldset>
         <div class="row">
-          <label>Approach <select id="lnApp"></select></label>
-          <label>Counts <select id="lnDir"><option value="left">one way (use flip)</option><option value="both">both ways</option></select></label>
+          <label class="field">Name<input type="text" id="lnName" style="width:170px"><span class="help">Suggested from your choices; you may change it.</span></label>
+          <label class="field">Count<select id="lnDir"><option value="left">one direction (arrow)</option><option value="both">both directions</option></select></label>
         </div>
-        <button id="lineBtn">Start: click 2 end points</button>
-      </div>
-      <div class="card"><h3>Lines</h3><table id="lineTable"></table>
-        <div class="row"><button id="saveLines" class="primary">Save lines</button></div>
-        <div class="hint" id="lineNote"></div>
-      </div>
+        <div class="field-error" id="lnErr" role="alert"></div>
+        <div class="row"><button id="lineBtn" class="primary">Draw the line (click 2 ends)</button></div>
+      </section>
+      <section class="card">
+        <h3>Lines you have drawn</h3>
+        <p class="muted small" style="margin:0 0 6px">The green arrow on the picture shows the direction that is counted. Press <b>Flip</b> if it points the wrong way.</p>
+        <table class="data" id="lineTable"></table>
+        <div class="row"><button id="saveLines" class="primary">Save step 2</button></div>
+        <div class="note" id="lineNote" hidden></div>
+      </section>
+      </fieldset>
     </div>
 
-    <div class="pane" id="pane-areas">
-      <div class="card"><div class="hint">For each approach, draw the area where queue and delay are measured and click its stop point. The stop point's metres come from step 1, so save the ground points first.</div></div>
-      <div class="card">
-        <div class="row"><label>Approach <select id="arApp"></select></label><label>Signal head <input type="text" id="arHead" placeholder="as in your signal log"></label></div>
-        <div class="row"><button id="arZone">Draw area (click corners)</button><button id="arDone">Finish area</button><button id="arStop">Click stop point</button></div>
-      </div>
-      <div class="card"><h3>Approach areas</h3><table id="areaTable"></table>
-        <div class="row"><button id="saveAreas" class="primary">Save areas</button></div></div>
+    <!-- STEP 3 -->
+    <div class="pane" id="pane-areas" role="tabpanel">
+      <h2>Step 3 · Mark each queue area</h2>
+      <p class="lead">For each road that has a signal, outline the stretch where vehicles queue, then click the spot where the front vehicle stops. Distances come from step 1, so save step 1 first.</p>
+      <div class="lockbar" id="lb-areas"></div><fieldset class="lockable" id="fs-areas">
+      <div id="areaCards"></div>
+      <div class="row"><button id="saveAreas" class="primary">Save step 3</button></div>
+      <datalist id="headList"></datalist>
+      </fieldset>
     </div>
 
-    <div class="pane" id="pane-widths">
-      <div class="card"><div class="hint">Road width across each approach at the stop line. Click one side of the road, then the other side, along the stop line. The width is read through the ground mapping, so it is a derived value (label it so in the report). A tape width is better when you have one.</div></div>
-      <div class="card">
-        <div class="row"><label>Approach <select id="wApp"></select></label><label>Signal head <input type="text" id="wHead" placeholder="optional"></label></div>
-        <div class="row"><button id="wBtn">Click 2 road edges</button></div>
-        <div class="row">Derived width: <b id="wVal">–</b></div>
-        <div class="row"><button id="wUse" class="primary">Use this width</button></div>
-        <div class="row"><label>Or tape width (m) <input type="number" id="wTape" step="0.01" min="0"></label><button id="wTapeUse">Save tape width</button></div>
-      </div>
-      <div class="card"><h3>Saved widths</h3><table id="wTable"></table></div>
+    <!-- STEP 4 -->
+    <div class="pane" id="pane-widths" role="tabpanel">
+      <h2>Step 4 · Road widths</h2>
+      <p class="lead">The width of each road at its stop line. Measure it on the picture (click both kerbs), or type a tape measurement, which is better when you have one.</p>
+      <div class="lockbar" id="lb-widths"></div><fieldset class="lockable" id="fs-widths">
+      <div id="widthCards"></div>
+      </fieldset>
     </div>
-    <div id="status" class="hint">Choose a video and press Show frame.</div>
-  </div>
+
+    <details class="card" style="margin:0 14px 14px">
+      <summary>Advanced: start over</summary>
+      <p class="muted small">Clears every saved point, line, queue area and road width. A backup copy is saved first, so this can be undone by copying the backup back.</p>
+      <div class="row"><label class="field">Type <b>RESET</b> to enable<input type="text" id="resetConfirm" style="width:110px" autocomplete="off"></label><button id="clearAll" class="danger" disabled>Clear everything</button></div>
+    </details>
+    </div>
+  </aside>
 </main>
+<div id="status" role="status" aria-live="polite">Pick a video and press “Show this frame”.</div>
 
+<script src="/ui.js"></script>
 <script>
-const $ = (s) => document.querySelector(s);
+const { $, $$, api, say, esc } = Pattom;
+Pattom.topbar("calibrate");
 const APPROACHES = ["north", "south", "east", "west"];
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const img = $("#img"), over = $("#over"), ctx = over.getContext("2d");
 let frameW = 0, frameH = 0, scale = 0.5;
-let mode = null, pending = [];
-// Calibration data, all in full-resolution frame pixels.
-let points = [];        // {id, px, m, role}
-let dists = [];         // {a_px, b_px, distance_m}
-let zone = [];          // polygon corners
-let lines = [];         // {name, type, approach, endpoints_px, direction}
-let areas = {};         // approach -> {zone_px, stop_point_px}
-let savedZones = {};    // zones already in definitions.yaml (shown, not editable here)
-let widths = {};
-let derivedWidth = null;    // {approach, width_m, err}
+
+// ----- data, all in full-resolution frame pixels -----
+let points = [];      // {id, px, kind: tape|manual, role: fit|check, dA, dB, m}
+let dists = [];       // {a_px, b_px, distance_m}
+let zone = [];
+let lines = [];
+let areas = {};       // approach -> {zone_px, stop_point_px, signal_head, saved_only?, stop_point_m?}
 let removedAreas = [];
+let widths = {};
+let derived = {};     // approach -> {width_m, err}
 let mappingName = "all";
-let groundOk = false;
-let checkTimer = null;
+let ground = { ok: false, report: null, msg: "" };
+let saved = { ground: false, lines: false, areas: false, widths: false };
+let dirty = { ground: false, lines: false, areas: false };
+let checkTimer = null, seq = 0;
+let rel = null;       // reliability estimate from the server
+const REL_COLS = 16, REL_ROWS = 9;
 
-function say(msg, cls = "") { const s = $("#status"); s.className = cls || "hint"; s.textContent = msg; }
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || ("Server error " + r.status));
-  return d;
+// ----- mode (clicking on the picture) -----
+let mode = null, pending = [];
+function startMode(kind, need, hint, done) {
+  if (!frameW) { say("Show a video frame first (top of the picture).", "bad"); return; }
+  mode = { kind, need, hint, done }; pending = []; banner(); draw(); say(hint, "warn");
 }
+function endMode() { mode = null; pending = []; banner(); draw(); }
+function banner() {
+  const b = $("#banner");
+  if (!mode) { b.className = ""; b.innerHTML = ""; return; }
+  const poly = mode.need === 0;
+  const prog = poly ? `${pending.length} corner(s) so far` : `point ${Math.min(pending.length + 1, mode.need)} of ${mode.need}`;
+  b.className = "on";
+  b.innerHTML = `<div><b>${esc(mode.hint)}</b><br><span class="small">${prog} · <kbd>Esc</kbd> cancel · <kbd>Backspace</kbd> undo last click${poly ? " · <kbd>Enter</kbd> finish" : ""}</span></div>
+    ${poly ? `<button class="primary sm" id="bnFinish" ${pending.length < 3 ? "disabled" : ""}>Finish (${pending.length})</button>` : ""}<button class="sm" id="bnCancel">Cancel</button>`;
+  $("#bnCancel").onclick = () => { endMode(); say("Cancelled."); };
+  if (poly) $("#bnFinish").onclick = finishPoly;
+}
+function finishPoly() {
+  if (!mode || mode.need !== 0) return;
+  if (pending.length < 3) { say("An area needs at least 3 corners.", "bad"); return; }
+  const m = mode, got = pending.slice(); endMode(); m.done(got);
+}
+over.addEventListener("click", (e) => {
+  if (!mode) return;
+  pending.push(toFull(e));
+  if (mode.need === 0 || pending.length < mode.need) { banner(); draw(); return; }
+  const m = mode, got = pending.slice(); endMode(); m.done(got);
+});
+over.addEventListener("mousemove", (e) => { const p = toFull(e); $("#coord").textContent = `pixel x ${p[0]}  y ${p[1]}`; });
+window.addEventListener("keydown", (e) => {
+  const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+  if (e.key === "Escape" && mode) { endMode(); say("Cancelled."); }
+  else if (!typing && mode && e.key === "Backspace") { pending.pop(); banner(); draw(); e.preventDefault(); }
+  else if (!typing && mode && e.key === "Enter") { finishPoly(); e.preventDefault(); }
+});
 
-// ---------- frame ----------
+// ----- frame -----
 async function loadFrame() {
-  const v = $("#video").value; if (!v) { say("No video found in data/cfr. Run the cfr step first.", "bad"); return; }
+  const v = $("#video").value;
+  Pattom.rememberVideo(v); try { localStorage.setItem("pattom.lastSecond", $("#t").value); } catch (e) {} if (!v) { say("No video found in data/cfr. Run the cfr step first.", "bad"); return; }
   say("Loading frame...");
   try {
     const r = await fetch(`/frame?video=${encodeURIComponent(v)}&t=${encodeURIComponent($("#t").value)}`);
     if (!r.ok) { const d = await r.json().catch(() => ({})); say(d.error || "Could not load the frame", "bad"); return; }
     const w = +r.headers.get("X-Frame-Width"), h = +r.headers.get("X-Frame-Height");
     const blob = await r.blob();
-    img.onload = () => { frameW = w; frameH = h; applyScale(); say(`Frame ${frameW}x${frameH}. Pick a tool on the right, then click on the picture.`); };
+    img.onload = () => { frameW = w; frameH = h; $("#empty").style.display = "none"; applyScale(); say(`Frame ${frameW}×${frameH} shown. Follow the steps on the right; click on the picture when asked.`); };
     img.onerror = () => say("The browser could not show this frame.", "bad");
     img.src = URL.createObjectURL(blob);
   } catch (e) { say("Could not load the frame: " + e.message, "bad"); }
 }
 function applyScale() {
-  scale = +$("#zoom").value;
+  if (!frameW) return;
+  const z = $("#zoom").value;
+  scale = z === "fit" ? Math.max(0.1, Math.min(1, ($("#stage").clientWidth - 2) / frameW)) : +z;
   img.style.width = frameW * scale + "px"; img.style.height = frameH * scale + "px";
-  over.width = frameW * scale; over.height = frameH * scale;
-  draw();
+  over.width = frameW * scale; over.height = frameH * scale; draw();
 }
 function toFull(ev) {
   const r = over.getBoundingClientRect();
   return [Math.round((ev.clientX - r.left) / scale * 10) / 10, Math.round((ev.clientY - r.top) / scale * 10) / 10];
 }
+window.addEventListener("resize", applyScale);
 
-// ---------- drawing ----------
+// ----- reliability: how much do the metres move if every map point moves a few pixels? -----
+const REL_BANDS = [[0.25, "#16a34a", "under 0.25 m"], [0.5, "#eab308", "0.25 to 0.5 m"], [1, "#f97316", "0.5 to 1 m"], [Infinity, "#dc2626", "over 1 m"]];
+const relColor = (v) => (v == null ? "#6b7280" : REL_BANDS.find((b) => v < b[0])[1]);
+function inPoly(p, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function hull(pts) {
+  const P = pts.map((p) => p.slice()).sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (P.length < 3) return P;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of P) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of [...P].reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function targetsList() {
+  const t = [];
+  for (const [name, a] of Object.entries(areas)) {
+    const N = name[0].toUpperCase() + name.slice(1);
+    if (a.stop_point_px) t.push({ label: `${N} stop point`, px: a.stop_point_px });
+    (a.zone_px || []).forEach((c, i) => t.push({ label: `${N} queue area, corner ${i + 1}`, px: c }));
+  }
+  lines.forEach((l) => l.endpoints_px.forEach((c, i) => t.push({ label: `Line ${l.name}, end ${i + 1}`, px: c })));
+  return t;
+}
+function regionWord(p) {
+  const v = p[1] / frameH < 0.34 ? "top" : p[1] / frameH < 0.67 ? "middle" : "bottom";
+  const h = p[0] / frameW < 0.34 ? "left" : p[0] / frameW < 0.67 ? "centre" : "right";
+  return `${v} ${h} of the picture`;
+}
+async function runSensitivity(sp) {
+  if (!frameW) { rel = null; return; }
+  const cells = [];
+  for (let r = 0; r < REL_ROWS; r++) for (let c = 0; c < REL_COLS; c++) cells.push([(c + 0.5) * frameW / REL_COLS, (r + 0.5) * frameH / REL_ROWS]);
+  const targets = targetsList();
+  const keep = rel ? rel.show : undefined;
+  try {
+    const r = await api("/calib/sensitivity", { mapping: sp, samples: cells.concat(targets.map((t) => t.px)) });
+    rel = { cells: r.samples.slice(0, cells.length), targets: targets.map((t, i) => ({ ...t, ...r.samples[cells.length + i] })), jitter: r.jitter_px, show: keep };
+  } catch (e) { rel = null; }
+}
+function renderRel() {
+  const el = $("#reliab");
+  if (!rel || !ground.ok) { el.innerHTML = ""; draw(); return; }
+  const fitPx = points.filter((p) => p.role === "fit" && p.m).map((p) => p.px), H = hull(fitPx);
+  const inZone = rel.cells.filter((c) => inPoly(c.px, zone));
+  const inHull = (c) => H.length > 2 && inPoly(c.px, H);
+  const near = inZone.filter((c) => c.spread_m != null && inHull(c)).map((c) => c.spread_m).sort((a, b) => a - b);
+  const far = inZone.filter((c) => !inHull(c));
+  const farV = far.map((c) => c.spread_m).filter((v) => v != null), farBad = far.filter((c) => c.spread_m == null).length;
+  const items = [];
+  if (near.length) items.push(`Between your points: usually about <b>±${near[Math.floor(near.length / 2)].toFixed(2)} m</b>.`);
+  if (farV.length || farBad) items.push(`Outside them (still in the trusted area): up to <b>±${farV.length ? Math.max(...farV).toFixed(2) + " m" : "?"}</b>${farBad ? `, and ${farBad} spot(s) have no metres at all (beyond the horizon)` : ""}.`);
+  const tl = rel.targets.filter((t) => inPoly(t.px, zone)).sort((a, b) => (b.spread_m ?? 1e9) - (a.spread_m ?? 1e9));
+  let worst = tl[0] ? { px: tl[0].px, label: tl[0].label } : null;
+  if (!worst) { const w = [...far].sort((a, b) => (b.spread_m ?? 1e9) - (a.spread_m ?? 1e9))[0]; if (w) worst = { px: w.px, label: "" }; }
+  rel.worst = worst;
+  el.innerHTML = `<h3 style="margin-top:10px">How reliable is each part?</h3>
+    <p class="muted small" style="margin:0">If every map point were clicked about ${rel.jitter} pixels off, the metres would shift by roughly this much. It is an estimate of weakness, not your real error: your test measurement is still the real check.</p>
+    <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="showRel" ${rel.show === false ? "" : "checked"}> Show it on the picture</label>
+    <div class="legend">${REL_BANDS.map((b) => `<span><span class="sw" style="background:${b[1]}"></span>${b[2]}</span>`).join("")}<span><span class="sw" style="background:#6b7280"></span>no metres</span></div>
+    <ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>
+    ${tl.length ? `<div class="small"><b>Your places:</b><ul>${tl.slice(0, 6).map((t) => `<li>${esc(t.label)}: ${t.spread_m == null ? "no metres here (above the horizon?)" : "about ±" + t.spread_m.toFixed(2) + " m"}</li>`).join("")}</ul></div>` : ""}
+    ${worst ? `<div class="note warn"><b>To improve it:</b> measure one more point near <b>${esc(regionWord(worst.px))}</b>${worst.label ? ` (close to ${esc(worst.label)})` : ""}, shown by the ring on the picture. Add it as a point with its tape distances to A and B. Spread such points toward the far parts of the road rather than clustering them.</div>` : ""}`;
+  $("#showRel").onchange = (e) => { rel.show = e.target.checked; draw(); };
+  draw();
+}
+
+// ----- drawing -----
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const S = (p) => [p[0] * scale, p[1] * scale];
-function dot(p, color, label) {
+function label(txt, x, y, color) {
+  ctx.font = "bold 14px system-ui, sans-serif"; ctx.lineJoin = "round"; ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.strokeText(txt, x, y);
+  ctx.fillStyle = color || "#fff"; ctx.fillText(txt, x, y);
+}
+function dot(p, color, txt) {
   const [x, y] = S(p);
   ctx.fillStyle = color; ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.stroke();
-  if (label) { ctx.font = "bold 13px sans-serif"; ctx.lineWidth = 3; ctx.strokeText(label, x + 9, y - 7); ctx.fillStyle = "#fff"; ctx.fillText(label, x + 9, y - 7); }
+  ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.stroke();
+  if (txt) label(txt, x + 11, y - 9, "#fff");
 }
-function poly(pts, color, close) {
+function poly(pts, color, close, fill, dash) {
   if (!pts.length) return;
-  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
-  pts.forEach((p, i) => { const [x, y] = S(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 2.5; if (dash) ctx.setLineDash([8, 6]);
+  ctx.beginPath(); pts.forEach((p, i) => { const [x, y] = S(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
   if (close) ctx.closePath();
-  ctx.stroke();
+  if (fill && close) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.stroke(); ctx.restore();
 }
 function arrowFor(l) {
-  // direction "left": counted vehicles come from the left-hand side walking a->b (y down) and cross to the right.
   const [a, b] = l.endpoints_px; const dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1;
-  let nx = -dy / n, ny = dx / n;                  // right-hand normal, left -> right
-  if (l.direction === "right") { nx = -nx; ny = -ny; }
+  let nx = -dy / n, ny = dx / n; if (l.direction === "right") { nx = -nx; ny = -ny; }
   return { m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n: [nx, ny] };
 }
 function head(x, y, nx, ny) {
-  const g = Math.atan2(ny, nx);
-  ctx.beginPath(); ctx.moveTo(x, y);
-  ctx.lineTo(x - 10 * Math.cos(g - 0.45), y - 10 * Math.sin(g - 0.45));
-  ctx.lineTo(x - 10 * Math.cos(g + 0.45), y - 10 * Math.sin(g + 0.45));
-  ctx.closePath(); ctx.fill();
+  const g = Math.atan2(ny, nx); ctx.beginPath(); ctx.moveTo(x, y);
+  ctx.lineTo(x - 11 * Math.cos(g - 0.45), y - 11 * Math.sin(g - 0.45)); ctx.lineTo(x - 11 * Math.cos(g + 0.45), y - 11 * Math.sin(g + 0.45)); ctx.closePath(); ctx.fill();
 }
 function drawLine(l, color) {
-  poly(l.endpoints_px, color, false);
-  l.endpoints_px.forEach((p) => dot(p, color));
-  const a = arrowFor(l), [mx, my] = S(a.m), len = 32;
+  poly(l.endpoints_px, color, false); l.endpoints_px.forEach((p) => dot(p, color));
+  const a = arrowFor(l), [mx, my] = S(a.m), len = 34;
   ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = 3;
-  ctx.font = "bold 13px sans-serif"; ctx.fillText(l.name, mx + 8, my - 8);
+  label(l.name, mx + 10, my - 10, color);
   const back = l.direction === "both" ? len : 0;
   ctx.beginPath(); ctx.moveTo(mx - a.n[0] * back, my - a.n[1] * back); ctx.lineTo(mx + a.n[0] * len, my + a.n[1] * len); ctx.stroke();
   head(mx + a.n[0] * len, my + a.n[1] * len, a.n[0], a.n[1]);
   if (l.direction === "both") head(mx - a.n[0] * len, my - a.n[1] * len, -a.n[0], -a.n[1]);
 }
+function drawRel() {
+  if (!rel || rel.show === false || !ground.ok) return;
+  const cw = frameW / REL_COLS * scale, ch = frameH / REL_ROWS * scale;
+  ctx.save(); ctx.globalAlpha = 0.38;
+  rel.cells.forEach((c) => { if (!inPoly(c.px, zone)) return; const [x, y] = S(c.px); ctx.fillStyle = relColor(c.spread_m); ctx.fillRect(x - cw / 2, y - ch / 2, cw, ch); });
+  ctx.restore();
+  if (rel.worst) { const [x, y] = S(rel.worst.px); ctx.strokeStyle = "#fff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, 22, 0, 7); ctx.stroke(); ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 22, 0, 7); ctx.stroke(); label("add a point here", x + 28, y + 5, "#fff"); }
+}
 function draw() {
   ctx.clearRect(0, 0, over.width, over.height);
-  poly(zone, "#22d3ee", true);
-  points.forEach((p) => dot(p.px, p.role === "fit" ? "#3b82f6" : "#f59e0b", p.id));
-  dists.forEach((d) => { poly([d.a_px, d.b_px], "#f59e0b", false); dot(d.a_px, "#f59e0b"); dot(d.b_px, "#f59e0b"); });
-  lines.forEach((l) => drawLine(l, "#10b981"));
+  drawRel();
+  const fit = css("--c-fit"), test = css("--c-test"), zc = css("--c-zone"), lc = css("--c-line"), ac = css("--c-area"), pc = css("--c-pending");
+  poly(zone, zc, true, zc + "22");
+  dists.forEach((d) => {
+    poly([d.a_px, d.b_px], test, false, null, true); dot(d.a_px, test); dot(d.b_px, test);
+    if (d.distance_m > 0) { const [x, y] = S([(d.a_px[0] + d.b_px[0]) / 2, (d.a_px[1] + d.b_px[1]) / 2]); label(d.distance_m + " m", x + 6, y - 6, test); }
+  });
+  points.forEach((p) => dot(p.px, p.role === "fit" ? fit : test, p.id));
+  lines.forEach((l) => drawLine(l, lc));
   for (const [name, a] of Object.entries(areas)) {
-    poly(a.zone_px || [], "#a78bfa", true);
-    if (a.zone_px && a.zone_px[0]) { const [x, y] = S(a.zone_px[0]); ctx.fillStyle = "#a78bfa"; ctx.font = "bold 13px sans-serif"; ctx.fillText(name, x + 6, y - 6); }
-    if (a.stop_point_px) dot(a.stop_point_px, "#a78bfa", name + " stop");
+    poly(a.zone_px || [], ac, true, ac + "22");
+    if (a.zone_px && a.zone_px[0]) { const [x, y] = S(a.zone_px[0]); label(name + " queue area", x + 6, y - 8, ac); }
+    if (a.stop_point_px) dot(a.stop_point_px, ac, name + " stop point");
   }
-  pending.forEach((p, i) => dot(p, "#fde047", String(i + 1)));
-  if (pending.length > 1) poly(pending, "#fde047", false);
+  pending.forEach((p, i) => dot(p, pc, String(i + 1)));
+  if (pending.length > 1) poly(pending, pc, false);
 }
 
-// ---------- clicking ----------
-function setMode(m, n, hint) {
-  mode = m; pending = []; need = n;
-  document.querySelectorAll("button").forEach((b) => b.classList.remove("active-mode"));
-  if (m) say(hint, "warn"); draw();
+// ----- ground map: distances -> metres (same mapping maths; only how x,y are typed has changed) -----
+function recompute() {
+  const tp = points.filter((p) => p.kind === "tape");
+  tp.forEach((p, i) => {
+    p.err = ""; p.warn = "";
+    const num = (v) => (v === null || v === "" || !Number.isFinite(+v) ? null : +v);
+    if (i === 0) { p.m = [0, 0]; return; }
+    const dA = num(p.dA);
+    if (!(dA > 0)) { p.m = null; p.err = "Type the tape distance."; return; }
+    if (i === 1) { p.m = [dA, 0]; return; }
+    const dB = num(p.dB);
+    if (!(dB > 0)) { p.m = null; p.err = "Type both tape distances (to A and to B)."; return; }
+    const A = tp[0], B = tp[1], L = B.dA;
+    if (!(+L > 0)) { p.m = null; p.err = "Type the A–B distance first."; return; }
+    const x = (dA * dA - dB * dB + L * L) / (2 * L), y2 = dA * dA - x * x;
+    if (y2 < 0) { p.m = null; p.err = `These distances cannot make a triangle with A–B (${L} m). Re-measure, or check which point is which.`; return; }
+    const cross = (B.px[0] - A.px[0]) * (p.px[1] - A.px[1]) - (B.px[1] - A.px[1]) * (p.px[0] - A.px[0]);
+    const y = Math.sqrt(y2) * (cross >= 0 ? 1 : -1);
+    p.m = [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+    if (Math.abs(y) < 0.1 * L) p.warn = "Almost in line with A and B. Points spread to the side make a stronger map.";
+  });
 }
-let need = 0;
-over.addEventListener("mousemove", (e) => { const p = toFull(e); $("#coord").textContent = `x ${p[0]}  y ${p[1]}`; });
-over.addEventListener("click", (e) => {
-  if (!mode || !frameW) return;
-  pending.push(toFull(e));
-  if (["zone", "arzone"].includes(mode)) { draw(); say(`${pending.length} corner(s). Press Finish area when done.`, "warn"); return; }
-  if (pending.length < need) { draw(); say(`Point ${pending.length} of ${need} placed. Click the next one.`, "warn"); return; }
-  const got = pending.slice(); const m = mode; mode = null; pending = [];
-  finish(m, got);
-});
-window.addEventListener("keydown", (e) => { if (e.key === "Escape") { setMode(null, 0); say("Cancelled."); } });
+function nextId() { for (const c of LETTERS) if (!points.some((p) => p.id === c)) return c; let i = 1; while (points.some((p) => p.id === "P" + i)) i++; return "P" + i; }
+function spec() {
+  recompute();
+  return { name: mappingName, zone_px: zone, points: points.filter((p) => p.m && p.m.every(Number.isFinite)).map((p) => ({ id: p.id, px: p.px, m: p.m, role: p.role })),
+           check_distances: dists.filter((d) => d.distance_m > 0) };
+}
+function markDirty(k) { dirty[k] = true; renderSteps(); }
+function groundChanged() { markDirty("ground"); renderAll(); queueCheck(); }
+function queueCheck() { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 250); }
 
-function finish(m, got) {
-  if (m === "rect") {
-    const A = parseFloat($("#rectA").value), B = parseFloat($("#rectB").value);
-    if (!(A > 0) || !(B > 0)) { say("Type both side lengths first, then start again.", "bad"); draw(); return; }
-    const ms = [[0, 0], [A, 0], [A, B], [0, B]];
-    // Each rectangle sets its own origin, so a second one would clash with the first. It replaces it.
-    points = points.filter((p) => p.role !== "fit");
-    got.forEach((px, i) => points.push({ id: "Z" + nextId(), px, m: ms[i], role: "fit" }));
-    say("Rectangle added. Now add a tape check (B) and the valid area (C).");
-  } else if (m === "point") {
-    const x = parseFloat($("#ptX").value), y = parseFloat($("#ptY").value);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) { say("Type x and y in metres first, then start again.", "bad"); draw(); return; }
-    points.push({ id: "Z" + nextId(), px: got[0], m: [x, y], role: $("#ptRole").value });
-    say("Point added.");
-  } else if (m === "dist") {
-    const d = parseFloat($("#distM").value);
-    if (!(d > 0)) { say("Type the tape distance first, then start again.", "bad"); draw(); return; }
-    dists.push({ a_px: got[0], b_px: got[1], distance_m: d });
-    say("Tape check added.");
-  } else if (m === "line") {
-    const name = $("#lnName").value.trim();
-    if (!name) { say("Type a line name first, then start again.", "bad"); draw(); return; }
-    if (lines.some((l) => l.name === name)) { say("That name is already used.", "bad"); draw(); return; }
-    lines.push({ name, type: $("#lnType").value, approach: $("#lnApp").value, endpoints_px: got, direction: $("#lnDir").value });
-    say("Line added. Use Flip if the arrow points the wrong way.");
-  } else if (m === "arstop") {
-    const a = $("#arApp").value; areas[a] = areas[a] || {}; delete areas[a].saved_only; areas[a].stop_point_px = got[0];
-    if ($("#arHead").value.trim()) areas[a].signal_head = $("#arHead").value.trim();
-    say("Stop point set.");
-  } else if (m === "width") {
-    measureWidth(got);
+async function runCheck() {
+  const sp = spec();
+  const fitN = sp.points.filter((p) => p.role === "fit").length;
+  const testN = sp.points.filter((p) => p.role === "check").length + sp.check_distances.length;
+  const missing = points.filter((p) => !p.m || !p.m.every(Number.isFinite)).length;
+  const items = [
+    [fitN >= 4 && !missing, `Map points with distances: ${fitN} (need at least 4)` + (missing ? `, ${missing} still need a distance` : "")],
+    [testN >= 1, `Test measurements: ${testN} (need at least 1)`],
+    [zone.length >= 3, zone.length >= 3 ? `Trusted area drawn (${zone.length} corners)` : "Trusted area not drawn yet"],
+  ];
+  let apiOk = false, report = null, apiMsg = "";
+  if (items.every((i) => i[0])) {
+    try { report = await api("/calib/ground_check", { mapping: sp }); apiOk = true; }
+    catch (e) { apiMsg = e.message; }
   }
-  renderAll(); queueCheck();
+  ground = { ok: apiOk, report, msg: apiMsg };
+  if (apiOk) await runSensitivity(sp); else rel = null;
+  $("#checks").innerHTML = items.map(([ok, t]) => `<li class="${ok ? "ok" : ""}">${esc(t)}</li>`).join("") +
+    (apiMsg ? `<li class="bad">${esc(apiMsg)}</li>` : "");
+  const res = $("#groundResult");
+  if (apiOk) {
+    res.hidden = false; res.className = "note ok";
+    res.innerHTML = `<b>The map works.</b> Worst error on your test measurements: <b>${report.max_check_error_m} m</b>. Average error on the mapped points: ${report.rms_fit_residual_m} m.
+      <div class="small muted">“Error” is how far the map was from a distance you measured yourself. Smaller is better. You and your guide decide whether it is small enough to use.</div>`;
+  } else res.hidden = true;
+  renderRel();
+  const btn = $("#saveGround"); btn.disabled = !apiOk;
+  $("#saveWhy").textContent = apiOk ? (dirty.ground ? "You have unsaved changes." : "") : "Save becomes available when every item above has a tick.";
 }
-function nextId() { let i = 1; while (points.some((p) => p.id === "Z" + i)) i++; return i; }
 
-// ---------- tables ----------
-function renderAll() {
-  const t = $("#ptTable");
-  t.innerHTML = "<tr><th>id</th><th>x m</th><th>y m</th><th>role</th><th></th></tr>";
-  points.forEach((p, i) => {
+// ----- step 1 tables -----
+function renderGround() {
+  recompute();
+  const manual = points.some((p) => p.kind === "manual");
+  $("#manualBanner").hidden = !manual;
+  const t = $("#ptTable"); const tp = points.filter((p) => p.kind === "tape");
+  t.innerHTML = points.length ? `<tr><th>Point</th><th>Tape distance</th><th>Used for</th><th></th></tr>` : "";
+  points.forEach((p) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${p.id}</td><td><input type="number" step="0.01" value="${p.m[0]}"></td><td><input type="number" step="0.01" value="${p.m[1]}"></td>
-      <td><select><option ${p.role === "fit" ? "selected" : ""}>fit</option><option ${p.role === "check" ? "selected" : ""}>check</option></select></td><td><button class="small danger">x</button></td>`;
-    const [x, y] = tr.querySelectorAll("input"); const sel = tr.querySelector("select");
-    x.onchange = () => { p.m[0] = parseFloat(x.value); queueCheck(); }; y.onchange = () => { p.m[1] = parseFloat(y.value); queueCheck(); };
-    sel.onchange = () => { p.role = sel.value; draw(); queueCheck(); };
-    tr.querySelector("button").onclick = () => { points.splice(i, 1); renderAll(); queueCheck(); };
+    let cell = "";
+    const ti = tp.indexOf(p);
+    if (p.kind === "manual") {
+      const xv = p.m ? p.m[0] : "", yv = p.m ? p.m[1] : "";
+      cell = `<div class="small muted">from saved file</div><label class="small">x <input type="number" step="0.01" data-k="x" value="${xv ?? ""}" aria-label="${esc(p.id)} x in metres"></label> <label class="small">y <input type="number" step="0.01" data-k="y" value="${yv ?? ""}" aria-label="${esc(p.id)} y in metres"></label> <span class="small muted">m</span>`;
+    } else if (ti === 0) cell = `<span class="muted small">start point (nothing to type)</span>`;
+    else if (ti === 1) cell = `<label class="small">to A <input type="number" step="0.01" min="0" data-k="dA" value="${p.dA ?? ""}" aria-label="Distance from A to ${esc(p.id)} in metres"></label> <span class="small muted">m</span>`;
+    else cell = `<label class="small">to A <input type="number" step="0.01" min="0" data-k="dA" value="${p.dA ?? ""}" aria-label="Distance from A to ${esc(p.id)}"></label> <label class="small">to B <input type="number" step="0.01" min="0" data-k="dB" value="${p.dB ?? ""}" aria-label="Distance from B to ${esc(p.id)}"></label> <span class="small muted">m</span>`;
+    const roleSel = `<select data-k="role" aria-label="Use of point ${esc(p.id)}"><option value="fit" ${p.role === "fit" ? "selected" : ""}>Build the map</option><option value="check" ${p.role === "check" ? "selected" : ""}>Test only</option></select>`;
+    const dc = p.role === "fit" ? css("--c-fit") : css("--c-test");
+    tr.innerHTML = `<td><span class="dot" style="background:${dc}"></span><b>${esc(p.id)}</b></td><td>${cell}${p.err ? `<div class="field-error">${esc(p.err)}</div>` : ""}${p.warn ? `<div class="small" style="color:var(--warn)">${esc(p.warn)}</div>` : ""}</td><td>${roleSel}</td><td><button class="sm danger" title="Remove point ${esc(p.id)}" aria-label="Remove point ${esc(p.id)}">✕</button></td>`;
+    tr.querySelectorAll("input").forEach((inp) => {
+      const k = inp.dataset.k, bad = p.err && inp.value === "";
+      if (bad) inp.setAttribute("aria-invalid", "true");
+      inp.onchange = () => {
+        const v = inp.value === "" ? null : parseFloat(inp.value);
+        if (k === "x" || k === "y") { p.m = p.m || [null, null]; p.m[k === "x" ? 0 : 1] = v; } else p[k] = v;
+        groundChanged();
+      };
+    });
+    tr.querySelector("select").onchange = (e) => { p.role = e.target.value; groundChanged(); };
+    tr.querySelector("button").onclick = () => { points.splice(points.indexOf(p), 1); groundChanged(); };
     t.appendChild(tr);
   });
+  $("#ptHelp").textContent = points.length ? "" : "No points yet. Press the blue button, then click a spot on the picture.";
   const d = $("#distTable");
-  d.innerHTML = "<tr><th>tape m</th><th></th></tr>";
-  dists.forEach((x, i) => { const tr = document.createElement("tr"); tr.innerHTML = `<td>${x.distance_m}</td><td><button class="small danger">x</button></td>`; tr.querySelector("button").onclick = () => { dists.splice(i, 1); renderAll(); queueCheck(); }; d.appendChild(tr); });
+  d.innerHTML = dists.length ? `<tr><th>Test</th><th>Tape distance</th><th></th></tr>` : "";
+  dists.forEach((x, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><span class="dot" style="background:${css("--c-test")}"></span>T${i + 1}</td><td><input type="number" step="0.01" min="0" value="${x.distance_m || ""}" aria-label="Test distance ${i + 1} in metres" ${x.distance_m > 0 ? "" : 'aria-invalid="true"'}> <span class="small muted">m</span>${x.distance_m > 0 ? "" : '<div class="field-error">Type the tape distance.</div>'}</td><td><button class="sm danger" aria-label="Remove test ${i + 1}">✕</button></td>`;
+    tr.querySelector("input").onchange = (e) => { x.distance_m = parseFloat(e.target.value) || 0; groundChanged(); };
+    tr.querySelector("button").onclick = () => { dists.splice(i, 1); groundChanged(); };
+    d.appendChild(tr);
+  });
+  $("#zoneInfo").textContent = zone.length === 4 && zone[0][0] === 0 && zone[0][1] === 0 && zone[2][0] === frameW && zone[2][1] === frameH ? "whole picture" : zone.length ? `${zone.length} corners drawn` : "";
+  $("#zoneBtn").textContent = zone.length ? "Redraw the area" : "Draw the area";
+}
+
+// ----- step 2 -----
+function suggestName() {
+  const a = $("#lnApp").value, ty = document.querySelector("input[name=lnType]:checked").value;
+  const base = a[0].toUpperCase() + "_" + (ty === "stop_line" ? "stop" : ty);
+  let n = base, i = 2; while (lines.some((l) => l.name === n)) n = base + i++;
+  return n;
+}
+function renderLines() {
   const lt = $("#lineTable");
-  lt.innerHTML = "<tr><th>name</th><th>type</th><th>approach</th><th></th></tr>";
+  lt.innerHTML = lines.length ? `<tr><th>Name</th><th>Road</th><th>Counts</th><th></th></tr>` : "";
+  const typeName = { arrival: "arrival", stop_line: "stop line", exit: "exit" };
   lines.forEach((l, i) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${l.name}</td><td>${l.type}</td><td>${l.approach}</td><td><button class="small">flip</button> <button class="small danger">x</button></td>`;
+    tr.innerHTML = `<td><b>${esc(l.name)}</b><div class="small muted">${typeName[l.type] || esc(l.type)}</div></td><td>${esc(l.approach)}</td><td>${l.direction === "both" ? "both ways" : "one way →"}</td>
+      <td><button class="sm" ${l.direction === "both" ? "disabled" : ""}>Flip</button> <button class="sm danger" aria-label="Remove line ${esc(l.name)}">✕</button></td>`;
     const [flip, del] = tr.querySelectorAll("button");
-    flip.onclick = () => { if (l.direction === "left") l.direction = "right"; else if (l.direction === "right") l.direction = "left"; renderAll(); };
-    del.onclick = () => { lines.splice(i, 1); renderAll(); };
+    flip.onclick = () => { l.direction = l.direction === "left" ? "right" : "left"; markDirty("lines"); renderAll(); };
+    del.onclick = () => { lines.splice(i, 1); markDirty("lines"); renderAll(); };
     lt.appendChild(tr);
   });
-  const at = $("#areaTable");
-  at.innerHTML = "<tr><th>approach</th><th>area</th><th>stop point</th><th>signal</th><th></th></tr>";
-  for (const [name, a] of Object.entries(areas)) {
-    const tr = document.createElement("tr");
-    const stopTxt = a.saved_only ? (a.stop_point_m ? `saved (${a.stop_point_m.join(", ")} m)` : "not set, click again") : (a.stop_point_px ? "set" : "missing");
-    tr.innerHTML = `<td>${name}</td><td>${(a.zone_px || []).length} corners</td><td>${stopTxt}</td><td>${a.signal_head || "no head"}</td><td><button class="small danger">x</button></td>`;
-    tr.querySelector("button").onclick = () => { if (a.saved_only) removedAreas.push(name); delete areas[name]; renderAll(); };
-    at.appendChild(tr);
-  }
-  const wt = $("#wTable");
-  wt.innerHTML = "<tr><th>approach</th><th>width m (type)</th><th>head</th><th>active</th><th></th></tr>";
-  for (const [k, v] of Object.entries(widths)) {
-    const tr = document.createElement("tr");
-    const activeText = v.enabled !== false ? "✓ on" : "off";
-    tr.innerHTML = `<td>${k}</td><td>${v.width_m ?? "not set"} ${v.width_m != null ? "(" + (v.value_type || "unlabelled") + ")" : ""}</td><td>${v.signal_head || "–"}</td><td><button class="small">${activeText}</button></td><td><button class="small danger">x</button></td>`;
-    const [tBtn, dBtn] = tr.querySelectorAll("button");
-    tBtn.onclick = async () => {
-      try {
-        const r = await api("/calib/width", { approach: k, toggle: true });
-        widths[k].enabled = r.enabled;
-        renderAll();
-        say(`${k} is now ${r.enabled ? "enabled" : "disabled"}.`);
-      } catch (e) { say(e.message, "bad"); }
-    };
-    dBtn.onclick = async () => {
-      try {
-        await api("/calib/width", { approach: k, remove: true });
-        delete widths[k];
-        renderAll();
-        say(`Removed ${k} width.`);
-      } catch (e) { say(e.message, "bad"); }
-    };
-    wt.appendChild(tr);
-  }
-  draw();
+  if (!lines.length) lt.innerHTML = `<tr><td class="muted small">No lines yet.</td></tr>`;
 }
 
-// ---------- ground mapping check ----------
-function spec() { return { name: mappingName, zone_px: zone, points, check_distances: dists }; }
-function queueCheck() { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 250); }
-async function runCheck() {
-  const el = $("#groundResult");
-  if (points.filter((p) => p.role === "fit").length < 4) { groundOk = false; el.className = "hint"; el.textContent = "Add 4 corner points (A), then a tape check (B) and the valid area (C)."; return; }
-  try {
-    const r = await api("/calib/ground_check", { mapping: spec() });
-    groundOk = true;
-    el.className = "";
-    el.textContent = `Largest check error: ${r.max_check_error_m} m (fit residual ${r.rms_fit_residual_m} m). You decide whether that is small enough.`;
-  } catch (e) { groundOk = false; el.className = "warn"; el.textContent = e.message; }
+// ----- step 3 -----
+function renderAreas() {
+  const box = $("#areaCards"); box.innerHTML = "";
+  APPROACHES.forEach((name) => {
+    const a = areas[name] || {};
+    const hasZone = (a.zone_px || []).length >= 3;
+    const stop = a.stop_point_px ? "placed" : a.stop_point_m ? `saved (${a.stop_point_m.join(", ")} m)` : "";
+    const used = hasZone || stop || a.signal_head;
+    const card = document.createElement("div"); card.className = "acard";
+    card.innerHTML = `<h4><span><span class="dot" style="background:${css("--c-area")}"></span>${esc(name[0].toUpperCase() + name.slice(1))} road</span> ${used ? '<span class="badge ' + (hasZone && stop && a.signal_head ? "ok" : "warn") + '">' + (hasZone && stop && a.signal_head ? "complete" : "incomplete") + "</span>" : '<span class="badge">not used</span>'}</h4>
+      <dl class="kv"><dt>Queue area</dt><dd>${hasZone ? a.zone_px.length + " corners" : "not drawn"}</dd><dt>Stop point</dt><dd>${stop || "not placed"}</dd></dl>
+      <label class="field">Signal head <span class="help">The name you used in the Signal timings page.</span><input type="text" list="headList" style="width:150px" value="${esc(a.signal_head || "")}" aria-label="Signal head for ${esc(name)} road"></label>
+      <div class="row"><button class="sm" data-a="zone">${hasZone ? "Redraw" : "Draw"} queue area</button><button class="sm" data-a="stop">${stop ? "Move" : "Place"} stop point</button><button class="sm danger" data-a="rm" ${used ? "" : "disabled"}>Remove</button></div>`;
+    card.querySelector("input").onchange = (e) => { areas[name] = areas[name] || {}; delete areas[name].saved_only; areas[name].signal_head = e.target.value.trim(); markDirty("areas"); renderAreas(); };
+    card.querySelector('[data-a=zone]').onclick = () => startMode("arzone", 0, `Click the corners of the ${name} queue area`, (got) => { areas[name] = areas[name] || {}; delete areas[name].saved_only; areas[name].zone_px = got; markDirty("areas"); renderAll(); say(`${name} queue area set. Now place its stop point.`, "ok"); });
+    card.querySelector('[data-a=stop]').onclick = () => startMode("arstop", 1, `Click where the front vehicle stops on the ${name} road`, (got) => { areas[name] = areas[name] || {}; delete areas[name].saved_only; areas[name].stop_point_px = got[0]; markDirty("areas"); renderAll(); say(`${name} stop point placed.`, "ok"); });
+    card.querySelector('[data-a=rm]').onclick = () => { if (a.saved_only) removedAreas.push(name); delete areas[name]; markDirty("areas"); renderAll(); };
+    box.appendChild(card);
+  });
 }
-async function measureWidth(got) {
-  const approach = $("#wApp").value;
-  try {
-    const r = await api("/calib/measure", { a_px: got[0], b_px: got[1] });
-    derivedWidth = { approach, width_m: r.distance_m, err: r.max_check_error_m };
-    $("#wVal").textContent = `${approach}: ${r.distance_m} m (derived, saved mapping's check error ${r.max_check_error_m} m)`;
-    say("Width read. Press Use this width to save it.");
-  } catch (e) { derivedWidth = null; $("#wVal").textContent = "–"; say(e.message, "bad"); }
-}
-function clearDerived() { derivedWidth = null; $("#wVal").textContent = "–"; }
 
-// ---------- buttons ----------
-$("#load").onclick = loadFrame;
-$("#zoom").onchange = applyScale;
-document.querySelectorAll(".tab").forEach((t) => t.onclick = () => {
-  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-  document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.tab));
-  setMode(null, 0);
+// ----- step 4 -----
+function renderWidths() {
+  const box = $("#widthCards"); box.innerHTML = "";
+  APPROACHES.forEach((name) => {
+    const v = widths[name], d = derived[name];
+    const card = document.createElement("div"); card.className = "acard";
+    const st = v && v.width_m != null ? `<b>${v.width_m} m</b> <span class="badge">${esc(v.value_type || "unlabelled")}</span> ${v.enabled === false ? '<span class="badge warn">switched off</span>' : ""}` : '<span class="muted">not set</span>';
+    card.innerHTML = `<h4><span>${esc(name[0].toUpperCase() + name.slice(1))} road</span><span>${st}</span></h4>
+      <div class="row" style="margin-top:0"><button class="sm" data-a="meas">Measure on picture (click both kerbs)</button><span class="small">${d ? `Read <b>${d.width_m} m</b> (derived) <button class="sm primary" data-a="use">Use this width</button>` : ""}</span></div>
+      <div class="row"><label class="field">Or tape width (m)<input type="number" step="0.01" min="0" style="width:90px" aria-label="Tape width of ${esc(name)} road in metres"></label><button class="sm" data-a="tape">Save tape width</button>
+      <label class="field">Signal head <span class="help">optional</span><input type="text" list="headList" style="width:100px" value="${esc((v && v.signal_head) || "")}"></label></div>
+      <div class="field-error" role="alert"></div>
+      ${v ? `<div class="row"><button class="sm" data-a="tog">${v.enabled === false ? "Switch on" : "Switch off"}</button><button class="sm danger" data-a="del">Remove</button></div>` : ""}`;
+    const err = card.querySelector(".field-error"), head = () => card.querySelectorAll("input[type=text]")[0].value.trim();
+    const save = async (body, how) => {
+      try {
+        const r = await api("/calib/width", body);
+        widths[r.approach] = { width_m: r.width_m, value_type: r.value_type, signal_head: head() || null, enabled: r.enabled !== false };
+        delete derived[name]; renderAll();
+        say(`Saved ${r.approach} width ${r.width_m} m (${how}).` + (r.warning ? " " + r.warning : ""), r.warning ? "warn" : "ok");
+      } catch (e) { err.textContent = e.message; say(e.message, "bad"); }
+    };
+    card.querySelector('[data-a=meas]').onclick = () => {
+      if (!saved.ground || dirty.ground) { err.textContent = "Save step 1 first: widths are read through the saved distance map."; say(err.textContent, "bad"); return; }
+      err.textContent = "";
+      startMode("width", 2, `Click one kerb of the ${name} road, then the other, along the stop line`, async (got) => {
+        try { const r = await api("/calib/measure", { a_px: got[0], b_px: got[1] }); derived[name] = { width_m: r.distance_m, err: r.max_check_error_m }; renderWidths(); say(`${name}: ${r.distance_m} m read. Press “Use this width” to save it.`, "warn"); }
+        catch (e) { err.textContent = e.message; say(e.message, "bad"); }
+      });
+    };
+    const use = card.querySelector('[data-a=use]');
+    if (use) use.onclick = () => save({ approach: name, width_m: d.width_m, value_type: "derived", check_error_m: d.err, signal_head: head() }, "derived");
+    card.querySelector('[data-a=tape]').onclick = () => {
+      const w = parseFloat(card.querySelector("input[type=number]").value);
+      if (!(w > 0)) { err.textContent = "Type the tape width in metres first."; return; }
+      save({ approach: name, width_m: w, value_type: "measured", signal_head: head() }, "measured");
+    };
+    const tog = card.querySelector('[data-a=tog]');
+    if (tog) tog.onclick = async () => { try { const r = await api("/calib/width", { approach: name, toggle: true }); widths[name].enabled = r.enabled; renderAll(); say(`${name} width is now ${r.enabled ? "on" : "off"}.`); } catch (e) { say(e.message, "bad"); } };
+    const del = card.querySelector('[data-a=del]');
+    if (del) del.onclick = async () => { try { await api("/calib/width", { approach: name, remove: true }); delete widths[name]; renderAll(); say(`Removed ${name} width.`); } catch (e) { say(e.message, "bad"); } };
+    box.appendChild(card);
+  });
+}
+
+// ----- stepper + render -----
+// ----- edit / lock: saved steps stay locked until you press Edit; unsaved work survives leaving the page -----
+const locked = { ground: false, lines: false, areas: false, widths: false };
+const DRAFT_KEY = "pattom.calibrate.draft";
+function saveDraft() {
+  try {
+    if (!Object.values(dirty).some(Boolean)) { localStorage.removeItem(DRAFT_KEY); return; }
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ points, dists, zone, lines, areas, removedAreas, dirty, mappingName }));
+  } catch (e) {}
+}
+function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { return null; } }
+function renderLocks() {
+  const names = { ground: "step 1", lines: "step 2", areas: "step 3", widths: "step 4" };
+  for (const k of Object.keys(locked)) {
+    $("#fs-" + k).disabled = locked[k];
+    const lb = $("#lb-" + k);
+    if (locked[k]) lb.innerHTML = `<div class="note ok"><span>✔ Saved and locked, so nothing changes by accident.</span><button class="sm" data-edit="${k}">Edit</button></div>`;
+    else if (saved[k] || dirty[k]) lb.innerHTML = `<div class="note warn"><span>Editing${dirty[k] ? " · <b>unsaved changes</b>" : ""}. ${k === "widths" ? "Each width saves as you press its button." : "Press Save " + names[k] + " when finished."}</span>${k === "widths" || !dirty[k] ? `<button class="sm" data-done="${k}">Done editing</button>` : ""}</div>`;
+    else lb.innerHTML = "";
+  }
+  $$("[data-edit]").forEach((b) => b.onclick = () => { locked[b.dataset.edit] = false; renderLocks(); say("Unlocked. Make your changes, then save the step.", "warn"); });
+  $$("[data-done]").forEach((b) => b.onclick = () => { locked[b.dataset.done] = true; endMode(); renderLocks(); });
+}
+function renderSteps() {
+  const set = (k, hasData) => {
+    const el = $("#st-" + k);
+    if (dirty[k]) { el.className = "s warn"; el.textContent = "● unsaved"; }
+    else if (hasData && saved[k]) { el.className = "s ok"; el.textContent = "✔ saved"; }
+    else { el.className = "s"; el.textContent = "to do"; }
+  };
+  set("ground", points.length); set("lines", lines.length); set("areas", Object.keys(areas).length);
+  const w = $("#st-widths"); const n = Object.keys(widths).length;
+  w.className = n ? "s ok" : "s"; w.textContent = n ? `✔ ${n} of 4 set` : "to do";
+  renderLocks(); saveDraft();
+}
+function renderAll() { renderGround(); renderLines(); renderAreas(); renderWidths(); renderSteps(); draw(); }
+window.addEventListener("beforeunload", (e) => { if (Object.values(dirty).some(Boolean)) { e.preventDefault(); e.returnValue = ""; } });
+
+// ----- wiring -----
+$("#load").onclick = loadFrame; $("#zoom").onchange = applyScale;
+$$(".step").forEach((t) => t.onclick = () => {
+  $$(".step").forEach((x) => x.setAttribute("aria-selected", x === t));
+  $$(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + t.dataset.tab));
+  endMode();
 });
-$("#rectBtn").onclick = () => {
-  if (points.some((p) => p.role === "fit") && !confirm("This replaces the rectangle corners you already have. Continue?")) return;
-  setMode("rect", 4, "Click the 4 corners of the rectangle in order, going around. Esc cancels.");
+
+$("#ptBtn").onclick = () => {
+  const manual = points.some((p) => p.kind === "manual");
+  const idx = points.filter((p) => p.kind === "tape").length;
+  const hint = manual ? "Click the ground feature (then type its x and y in the table)" : idx === 0 ? "Click point A, your start point" : idx === 1 ? "Click point B, a second spot" : `Click point ${nextId()}`;
+  startMode("point", 1, hint, (got) => {
+    const id = nextId();
+    points.push({ id, px: got[0], kind: manual ? "manual" : "tape", role: "fit", dA: null, dB: null, m: manual ? [null, null] : null });
+    groundChanged();
+    say(manual ? `Point ${id} added. Type its x and y in the table.` : idx === 0 ? "Point A placed. Now add point B." : idx === 1 ? "Point B placed. Type the A–B tape distance in the table." : `Point ${id} placed. Type its tape distances to A and to B.`, "ok");
+  });
 };
-$("#ptBtn").onclick = () => setMode("point", 1, "Click the ground feature whose position you typed.");
-$("#distBtn").onclick = () => setMode("dist", 2, "Click the two ground spots you measured with the tape.");
-$("#zoneBtn").onclick = () => setMode("zone", 0, "Click the corners of the valid road area, then press Finish area.");
-$("#zoneDone").onclick = () => {
-  if (mode !== "zone") { say("Press Start area first.", "bad"); return; }
-  if (pending.length < 3) { say("Need at least 3 corners.", "bad"); return; }
-  zone = pending.slice(); mode = null; pending = []; renderAll(); queueCheck(); say("Valid area set.");
+$("#startOver").onclick = () => { if (confirm("Remove all current points so you can re-enter them with tape distances? (Nothing is saved until you press Save.)")) { points = []; groundChanged(); say("Points cleared. Add point A to begin.", "ok"); } };
+$("#distBtn").onclick = () => startMode("dist", 2, "Click the two spots you measured with the tape", (got) => { dists.push({ a_px: got[0], b_px: got[1], distance_m: 0 }); groundChanged(); say("Test measurement added. Type its tape distance in the table.", "ok"); });
+$("#zoneBtn").onclick = () => startMode("zone", 0, "Click the corners of the trusted road area, then press Finish", (got) => { zone = got; groundChanged(); say("Trusted area set.", "ok"); });
+$("#zoneAll").onclick = () => {
+  if (!frameW) { say("Show a video frame first, then press this.", "bad"); return; }
+  zone = [[0, 0], [frameW, 0], [frameW, frameH], [0, frameH]]; groundChanged();
+  say("The whole picture is now trusted. Keep your work on the road: metres far from your tape points are less accurate, and sky has none.", "warn");
 };
-$("#zoneClear").onclick = () => { zone = []; renderAll(); queueCheck(); };
 $("#saveGround").onclick = async () => {
-  if (!zone.length) { say("Draw the valid area (C) first.", "bad"); return; }
   try {
     const r = await api("/calib/ground_save", { mapping: spec() });
-    clearDerived(); await reloadAreas();
+    dirty.ground = false; saved.ground = true; locked.ground = true; derived = {}; await reloadAreas(); renderAll(); queueCheck();
     const sp = Object.entries(r.stop_points || {}).map(([k, v]) => `${k} stop point ${v}`).join("; ");
     const other = (r.other_mappings || []).length ? ` Other mappings kept: ${r.other_mappings.join(", ")}.` : "";
-    say(`Saved calibration/ground.yaml. Largest check error ${r.report.max_check_error_m} m.${other}${sp ? " " + sp + "." : ""}`, sp.includes("cleared") ? "warn" : "ok");
-  }
-  catch (e) { say(e.message, "bad"); }
+    say(`Saved step 1 to calibration/ground.yaml. Worst test error ${r.report.max_check_error_m} m.${other}${sp ? " " + sp + "." : ""}`, sp.includes("cleared") ? "warn" : "ok");
+  } catch (e) { say(e.message, "bad"); }
 };
-$("#lineBtn").onclick = () => setMode("line", 2, "Click the start and the end of the counting line.");
+
+$("#lnApp").innerHTML = APPROACHES.map((a) => `<option value="${a}">${a[0].toUpperCase() + a.slice(1)} road</option>`).join("");
+let nameTouched = false;
+$("#lnName").oninput = () => { nameTouched = true; $("#lnErr").textContent = ""; };
+const refreshName = () => { if (!nameTouched) $("#lnName").value = suggestName(); };
+$("#lnApp").onchange = refreshName; $$("input[name=lnType]").forEach((r) => r.onchange = refreshName);
+$("#lineBtn").onclick = () => {
+  const name = $("#lnName").value.trim(), err = $("#lnErr");
+  if (!name) { err.textContent = "Give the line a name first."; $("#lnName").setAttribute("aria-invalid", "true"); return; }
+  if (lines.some((l) => l.name === name)) { err.textContent = "That name is already used. Choose another."; return; }
+  err.textContent = ""; $("#lnName").removeAttribute("aria-invalid");
+  const type = document.querySelector("input[name=lnType]:checked").value;
+  startMode("line", 2, `Click the two ends of line “${name}”, across the road`, (got) => {
+    lines.push({ name, type, approach: $("#lnApp").value, endpoints_px: got, direction: $("#lnDir").value });
+    nameTouched = false; refreshName(); markDirty("lines"); renderAll();
+    say("Line added. Check the green arrow; press Flip if it points the wrong way.", "ok");
+  });
+};
 $("#saveLines").onclick = async () => {
-  try { const r = await api("/calib/lines_save", { lines }); $("#lineNote").textContent = r.movements_dropped ? `${r.movements_dropped} movement(s) pointed at removed lines and were dropped.` : ""; say(`Saved ${r.lines} line(s) to configs/lines.yaml.`, "ok"); }
-  catch (e) { say(e.message, "bad"); }
+  try {
+    const r = await api("/calib/lines_save", { lines });
+    dirty.lines = false; saved.lines = true; locked.lines = true; renderSteps();
+    const n = $("#lineNote"); n.hidden = !r.movements_dropped; n.textContent = r.movements_dropped ? `${r.movements_dropped} movement(s) pointed at removed lines and were dropped.` : "";
+    say(`Saved ${r.lines} line(s) to configs/lines.yaml.`, "ok");
+  } catch (e) { say(e.message, "bad"); }
 };
-$("#arZone").onclick = () => setMode("arzone", 0, "Click the corners of this approach's queue area.");
-$("#arDone").onclick = () => {
-  if (mode !== "arzone") { say("Press Draw area first.", "bad"); return; } if (pending.length < 3) { say("Need at least 3 corners.", "bad"); return; }
-  const a = $("#arApp").value; areas[a] = areas[a] || {}; delete areas[a].saved_only; areas[a].zone_px = pending.slice();
-  if ($("#arHead").value.trim()) areas[a].signal_head = $("#arHead").value.trim();
-  mode = null; pending = []; renderAll(); say("Area set. Click its stop point next.");
-};
-$("#arStop").onclick = () => setMode("arstop", 1, "Click the stop point for this approach (where vehicles stop at the stop line).");
 $("#saveAreas").onclick = async () => {
-  const out = {}; for (const [k, a] of Object.entries(areas)) if (!a.saved_only) out[k] = { zone_px: a.zone_px, stop_point_px: a.stop_point_px, signal_head: a.signal_head || $("#arHead").value.trim() };
+  const out = {};
+  const problems = [];
+  for (const [k, a] of Object.entries(areas)) {
+    if (a.saved_only) continue;
+    if (!(a.zone_px || []).length) problems.push(`${k}: draw the queue area`);
+    else if (!a.stop_point_px) problems.push(`${k}: place the stop point`);
+    else if (!(a.signal_head || "").trim()) problems.push(`${k}: type its signal head`);
+    out[k] = { zone_px: a.zone_px, stop_point_px: a.stop_point_px, signal_head: a.signal_head };
+  }
+  if (problems.length) { say("Not saved. " + problems.join("; ") + ".", "bad"); return; }
   try {
     const r = await api("/calib/zones_save", { approaches: out, remove: removedAreas });
-    removedAreas = []; await reloadAreas();
-    say("Saved approach areas: " + (r.approaches.join(", ") || "none"), "ok");
-  }
-  catch (e) { say(e.message, "bad"); }
+    removedAreas = []; dirty.areas = false; saved.areas = true; locked.areas = true; await reloadAreas(); renderAll();
+    say("Saved step 3: " + (r.approaches.join(", ") || "none"), "ok");
+  } catch (e) { say(e.message, "bad"); }
 };
-$("#wApp").onchange = clearDerived;
-$("#wBtn").onclick = () => setMode("width", 2, "Click one edge of the road, then the other, along the stop line.");
-$("#wUse").onclick = async () => {
-  if (derivedWidth == null) { say("Measure a width first.", "bad"); return; }
+$("#resetConfirm").oninput = (e) => { $("#clearAll").disabled = e.target.value.trim() !== "RESET"; };
+$("#clearAll").onclick = async () => {
   try {
-    const r = await api("/calib/width", { approach: derivedWidth.approach, width_m: derivedWidth.width_m, value_type: "derived", check_error_m: derivedWidth.err, signal_head: $("#wHead").value });
-    widths[r.approach] = { width_m: r.width_m, value_type: r.value_type, signal_head: $("#wHead").value.trim() || null, enabled: r.enabled !== false }; clearDerived(); renderAll();
-    say(`Saved ${r.approach} width ${r.width_m} m (derived).` + (r.warning ? " " + r.warning : ""), r.warning ? "warn" : "ok");
-  }
-  catch (e) { say(e.message, "bad"); }
-};
-$("#wTapeUse").onclick = async () => {
-  const w = parseFloat($("#wTape").value); if (!(w > 0)) { say("Type the tape width.", "bad"); return; }
-  try {
-    const r = await api("/calib/width", { approach: $("#wApp").value, width_m: w, value_type: "measured", signal_head: $("#wHead").value });
-    widths[r.approach] = { width_m: r.width_m, value_type: r.value_type, signal_head: $("#wHead").value.trim() || null, enabled: r.enabled !== false }; renderAll();
-    say(`Saved ${r.approach} width ${r.width_m} m (measured).` + (r.warning ? " " + r.warning : ""), r.warning ? "warn" : "ok");
-  }
-  catch (e) { say(e.message, "bad"); }
+    const r = await api("/calib/clear_all", {});
+    points = []; dists = []; zone = []; lines = []; areas = {}; widths = {}; derived = {}; removedAreas = [];
+    saved = { ground: false, lines: false, areas: false, widths: false }; dirty = { ground: false, lines: false, areas: false };
+    Object.keys(locked).forEach((k) => (locked[k] = false));
+    endMode(); renderAll(); queueCheck(); $("#resetConfirm").value = ""; $("#clearAll").disabled = true;
+    say("Cleared everything." + (r.backup ? " Backup copy: " + r.backup : ""), "ok");
+  } catch (e) { say(e.message, "bad"); }
 };
 
 function setAreas(zones) {
   for (const k of Object.keys(areas)) if (areas[k].saved_only) delete areas[k];
   for (const [k, z] of Object.entries(zones || {})) if (!areas[k]) areas[k] = { zone_px: z.zone_px, stop_point_px: z.stop_point_px || null, stop_point_m: z.stop_point_m, signal_head: z.signal_head, saved_only: true };
 }
-async function reloadAreas() { const st = await api("/calib/state"); for (const k of Object.keys(areas)) if (!areas[k].saved_only) delete areas[k]; setAreas(st.zones); renderAll(); }
+async function reloadAreas() { const st = await api("/calib/state"); for (const k of Object.keys(areas)) if (!areas[k].saved_only) delete areas[k]; setAreas(st.zones); }
 
-// ---------- start ----------
+// ----- start -----
 (async () => {
-  for (const id of ["#lnApp", "#arApp", "#wApp"]) $(id).innerHTML = APPROACHES.map((a) => `<option>${a}</option>`).join("");
   try {
     const st = await api("/calib/state");
-    $("#video").innerHTML = st.videos.map((v) => `<option>${v}</option>`).join("");
+    $("#video").innerHTML = st.videos.map((v) => `<option>${esc(v)}</option>`).join("");
     const names = st.ground_mappings || [];
     if (names.length) {
-      mappingName = names[0];
-      const g = st.ground.mappings[mappingName];
-      points = (g.points || []).map((p) => ({ id: p.id, px: p.px, m: p.m, role: p.role })); dists = g.check_distances || []; zone = g.zone_px || [];
-      if (names.length > 1) say(`ground.yaml has ${names.length} mappings; this page edits "${mappingName}" and keeps the others.`, "warn");
+      mappingName = names[0]; const g = st.ground.mappings[mappingName];
+      points = (g.points || []).map((p) => ({ id: p.id, px: p.px, kind: "manual", role: p.role, m: p.m, dA: null, dB: null }));
+      dists = g.check_distances || []; zone = g.zone_px || [];
+      saved.ground = points.length > 0;
+      if (names.length > 1) say(`ground.yaml has ${names.length} mappings; this page edits “${mappingName}” and keeps the others.`, "warn");
     }
-    lines = (st.lines || []).map((l) => ({ ...l }));
-    setAreas(st.zones);
+    lines = (st.lines || []).map((l) => ({ ...l })); saved.lines = lines.length > 0;
+    setAreas(st.zones); saved.areas = Object.keys(areas).length > 0;
     widths = st.widths || {};
-    renderAll(); queueCheck();
-    if (st.videos.length) loadFrame();
+    try { const sl = await api("/signals/load"); const hs = [...new Set((sl.rows || []).map((r) => r.signal_head))]; $("#headList").innerHTML = hs.map((h) => `<option value="${esc(h)}">`).join(""); } catch (e) {}
+    Object.keys(locked).forEach((k) => (locked[k] = !!saved[k] || (k === "widths" && Object.keys(widths).length > 0)));
+    const dr = loadDraft();
+    if (dr && Object.values(dr.dirty || {}).some(Boolean)) {
+      ({ points, dists, zone, lines, areas, removedAreas } = dr);
+      dirty = { ground: false, lines: false, areas: false, ...dr.dirty };
+      Object.keys(dirty).forEach((k) => { if (dirty[k]) locked[k] = false; });
+      $("#draftBar").hidden = false;
+      say("Your unsaved edits from last time were restored. Check them, then save the steps marked unsaved.", "warn");
+    }
+    $("#discardDraft").onclick = () => { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} dirty = { ground: false, lines: false, areas: false }; location.reload(); };
+    refreshName(); renderAll(); queueCheck();
+    if (st.videos.length) {
+      Pattom.pickVideo($("#video"), st.videos);
+      try { const t = localStorage.getItem("pattom.lastSecond"); if (t !== null && t !== "") $("#t").value = t; } catch (e) {}
+      loadFrame();
+    }
   } catch (e) { say("Could not load saved settings: " + e.message, "bad"); }
 })();
 </script>
