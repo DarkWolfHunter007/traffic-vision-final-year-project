@@ -213,7 +213,9 @@ def run_delay_queue(tracks_csv: Path, definitions: Path, interval_s: float, sign
     defs = Definitions.load(definitions)
     defs.require(allow_draft)
     meta = json.loads(tracks_csv.with_suffix(".run.json").read_text(encoding="utf-8"))
-    with open(tracks_csv.parent / "track_summary.csv", newline="", encoding="utf-8") as f:
+    from pattom.corrections import summary_path
+
+    with open(summary_path(tracks_csv.parent), newline="", encoding="utf-8") as f:
         classes = {int(r["track_id"]): r["majority_class"] for r in csv.DictReader(f)}
     by_track = read_track_points(tracks_csv)
     if not any(p.xy for pts in by_track.values() for p in pts):

@@ -182,7 +182,9 @@ def interval_counts(crossings: list[dict], track_moves: dict[int, tuple[str, str
 def run_counting(tracks_csv: Path, lines_yaml: Path, interval_s: float, offset_s: float = 0.0) -> Path:
     meta = json.loads(tracks_csv.with_suffix(".run.json").read_text(encoding="utf-8"))
     lines, movements = load_lines(lines_yaml)
-    classes = _majority_classes(tracks_csv.parent / "track_summary.csv")
+    from pattom.corrections import summary_path
+
+    classes = _majority_classes(summary_path(tracks_csv.parent))
     crossings = find_crossings(_read_tracks(tracks_csv), lines, classes)
     moves = assign_movements(crossings, movements)
     out_dir = tracks_csv.parent

@@ -37,10 +37,10 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "undistort": ("prepare.py", "runmeta.py"),
     "detect": ("detection.py", "boxes.py", "prepare.py", "runmeta.py"),
     "track": ("tracking.py", "kalman.py", "boxes.py", "runmeta.py"),
-    "ground": ("ground.py", "runmeta.py"),
+    "ground": ("ground.py", "corrections.py", "runmeta.py"),
     "review": ("review.py",),
-    "count": ("counting.py", "ground.py", "runmeta.py"),
-    "delay_queue": ("delay.py", "signals.py", "ground.py", "runmeta.py"),
+    "count": ("counting.py", "corrections.py", "ground.py", "runmeta.py"),
+    "delay_queue": ("delay.py", "corrections.py", "signals.py", "ground.py", "runmeta.py"),
     "emissions": ("emissions.py", "register.py", "values.py", "runmeta.py"),
     "indicators": ("indicators.py", "capacity.py", "signals.py", "register.py", "values.py", "runmeta.py"),
     "congestion": ("congestion.py", "runmeta.py"),
@@ -57,8 +57,8 @@ USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "compari
 
 # Files a stage reads from its input's folder besides the input itself.
 IMPLICIT_INPUTS: dict[str, tuple[str, ...]] = {
-    "count": ("track_summary.csv",),
-    "delay_queue": ("track_summary.csv",),
+    "count": ("track_summary.csv", "track_summary_corrected.csv"),
+    "delay_queue": ("track_summary.csv", "track_summary_corrected.csv"),
     "emissions": ("vehicle_delay.csv",),
     "indicators": ("stopped_delay.csv", "queue.csv", "interval_counts.csv"),
     "comparison": ("stopped_delay.csv", "queue.csv"),

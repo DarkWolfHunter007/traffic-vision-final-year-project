@@ -143,13 +143,22 @@ def bottom_centre(x1: float, y1: float, x2: float, y2: float) -> tuple[float, fl
     return (x1 + x2) / 2.0, y2
 
 
-def map_tracks(tracks_csv: Path, cal: GroundCalibration) -> Path:
+def map_tracks(tracks_csv: Path, cal: GroundCalibration, corrections: Path | None = None) -> Path:
     """Write tracks_ground.csv: tracks.csv with ground_x_m / ground_y_m filled in.
-    tracks.csv itself is left as the tracker wrote it (each step writes a new file)."""
+    tracks.csv itself is left as the tracker wrote it (each step writes a new file).
+    With a corrections file (review screen) tracks marked not_vehicle are left out of tracks_ground.csv and
+    track_summary_corrected.csv holds the corrected classes (see pattom.corrections)."""
     with open(tracks_csv, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         fields = reader.fieldnames
         rows = list(reader)
+    applied = None
+    if corrections is not None:
+        from pattom.corrections import apply_to_run, removed_tracks
+
+        applied = apply_to_run(tracks_csv, corrections)
+        gone = removed_tracks(tracks_csv.parent, corrections)
+        rows = [r for r in rows if int(r["track_id"]) not in gone]
     inside = 0
     for r in rows:
         g = cal.locate(*bottom_centre(*(float(r[k]) for k in ("x1", "y1", "x2", "y2"))))
@@ -173,7 +182,8 @@ def map_tracks(tracks_csv: Path, cal: GroundCalibration) -> Path:
         height=meta["height"],
         parameters={"ground_config": cal.source_file, "ground_config_sha256": cal.source_sha256,
                     "mapping_report": cal.report(), "rows": len(rows), "rows_mapped": inside,
-                    "ground_point": "bottom centre of box", "source_tracks": str(tracks_csv)},
+                    "ground_point": "bottom centre of box", "source_tracks": str(tracks_csv),
+                    "corrections_applied": applied},
     ).write(out.with_suffix(".run.json"))
     return out
 

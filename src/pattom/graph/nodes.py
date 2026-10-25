@@ -364,7 +364,8 @@ def _ground(inputs, p):
     from pattom.ground import GroundCalibration, map_tracks
 
     cal = GroundCalibration.from_config(_path(p["config"]))
-    return {"tracks": str(map_tracks(_path(inputs["tracks"]), cal))}
+    corr = p.get("corrections")
+    return {"tracks": str(map_tracks(_path(inputs["tracks"]), cal, _path(corr) if corr else None))}
 
 
 def _count(inputs, p):
@@ -627,11 +628,12 @@ _TYPES = [
         category="Measurements",
         inputs=(_P("tracks", "tracks"),),
         outputs=(_P("tracks", "tracks"),),
-        params={"config": str(CALIBRATION / "ground.yaml")},
+        params={"config": str(CALIBRATION / "ground.yaml"), "corrections": str(REPO_ROOT / "labels" / "track_corrections.csv")},
         run=_ground,
         required=(),
         param_schema={
             "config": {"type": "file", "label": "Ground Calibration YAML", "filter": [".yaml", ".yml"], "default": str(CALIBRATION / "ground.yaml"), "required": True},
+            "corrections": {"type": "file", "label": "Review corrections CSV (optional)", "filter": [".csv"], "default": str(REPO_ROOT / "labels" / "track_corrections.csv"), "required": False},
         },
     ),
     NodeType(
