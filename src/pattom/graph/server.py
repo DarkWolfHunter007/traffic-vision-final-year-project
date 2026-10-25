@@ -249,6 +249,8 @@ def _get_node_outputs(node_id: str, spec: dict[str, Any] | None = None) -> dict[
                         return {"indicators": str(sub / "approach_indicators.csv")}
                     if t == "congestion" and (sub / "congestion_index.csv").is_file():
                         return {"index": str(sub / "congestion_index.csv")}
+                    if t == "results_report" and (sub / "results_report.pdf").is_file():
+                        return {"report": str(sub / "results_report.pdf")}
     return None
 
 
@@ -426,6 +428,12 @@ def generate_node_preview(node_id: str, spec: dict[str, Any] | None = None) -> d
                     rows.append(row)
             res["congestion"] = rows
             res["notes"] = _run_notes(Path(ci_path).parent / "congestion.run.json")
+        return res
+
+    if node_type == "results_report":
+        pdf = outputs.get("report")
+        if pdf and Path(pdf).is_file():
+            res["pdf_url"] = _media_rel(pdf)
         return res
 
     if node_type == "emissions":
@@ -663,6 +671,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, CALIBRATE_HTML.read_bytes(), "text/html; charset=utf-8")
 
+        elif route in ("/ui.css", "/ui.js"):
+            asset = Path(__file__).with_name(route[1:])
+            ctype = "text/css; charset=utf-8" if route.endswith(".css") else "text/javascript; charset=utf-8"
+            self._send(200, asset.read_bytes(), ctype)
+
         elif route == "/signals":
             page = Path(__file__).with_name("signals.html")
             self._send(200, page.read_bytes(), "text/html; charset=utf-8")
@@ -878,6 +891,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/calib/ground_check":
                 self._json(200, calib.check_ground(payload.get("mapping") or {}))
 
+            elif route == "/calib/sensitivity":
+                self._json(200, calib.sensitivity(payload.get("mapping") or {}, payload.get("samples") or []))
+
             elif route == "/calib/measure":
                 self._json(200, calib.measure(payload.get("a_px"), payload.get("b_px")))
 
@@ -889,6 +905,9 @@ class Handler(BaseHTTPRequestHandler):
 
             elif route == "/calib/zones_save":
                 self._json(200, calib.save_zones(payload))
+
+            elif route == "/calib/clear_all":
+                self._json(200, calib.clear_all())
 
             elif route == "/calib/width":
                 if payload.get("remove"):
