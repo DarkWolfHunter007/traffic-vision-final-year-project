@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes since the restart on 14 Oct 2026. Newest first. Dates are the commit dates; the
+last block is the work of 25 Oct 2026 and is listed by theme because it was committed together.
+The earlier code base (phases 01 to 13, 1 to 14 Oct 2026) is in git history only.
+
+## 2026-10-25: editor redesign, safer runs, results sheet
+
+### Editor pages
+- **Shared look.** One colour scheme for the pipeline, Calibrate and Signal timing pages, light and dark
+  mode with a toggle, visible focus outlines, and one top bar (1 Calibrate camera, 2 Signal timings, 3 Pipeline).
+- **Calibrate rewritten in four plain steps** (Distances, Count lines, Queue areas, Road widths), each tagged
+  saved or unsaved.
+  - Ground points are now entered as **tape distances** (point A, point B, then each point's distance to A and B).
+    The x and y metres are worked out from those. `calibration/ground.yaml` keeps its format and the mapping maths
+    is unchanged. Points saved in the old x/y form still load.
+  - "Is the map ready?" checklist (4 map points, 1 test measurement, trusted area) before Save is allowed.
+  - **Use the whole picture** option for the trusted area, plus a **reliability view**: how much the metres move if
+    every map point is clicked a few pixels off, shown as colours on the frame, per stop point and queue-area corner,
+    with a ring on the weakest place. It is an estimate of weakness, not the real error.
+  - **Edit and lock.** Saved steps open locked with an Edit button. Unsaved edits survive leaving the page (kept in
+    the browser) and can be discarded. The last video and second are remembered across pages.
+  - "Start over" moved under Advanced and needs RESET typed. It still saves a backup first.
+- **Signal timings page:** numbered how-to, large colour buttons with the G/A/R key, unsaved marker, remove-all tucked away.
+- **Pipeline page:**
+  - Toolbar with clearer names and a "How to use this page" panel.
+  - **Progress bar:** step N of 17, time on this step and on the whole run, a frame counter and time left for detection,
+    one chip per step, and a glow on the running box.
+  - **Why a step did not run:** LOCKED and SKIPPED boxes name what they wait on, with the full reason on hover and
+    in the inspector.
+  - **File dropdowns** list only the files that belong to the step; example files are grouped apart.
+  - Fix: dragging empty canvas to move around stopped working after the help panel was redrawn.
+
+### Pipeline and calibration code
+- `cfr` step refuses to run when its output is the same file as its source, with a message that says what to set.
+- `cfr` step reuses an existing copy when its run record shows it was made from this exact source at this frame rate,
+  instead of re-encoding for about 40 minutes.
+- New `results_report` node and `pattom.report`: a one-page results sheet (PDF) built from the run's output files,
+  with a "same basis for all roads" table; shown in the editor's preview pane with a Download button. Adds `reportlab`.
+- Congestion index: new `capped_ratio` normalisation (queue length over L, stopped delay over cycle), interpretation bands, queue space **L** per approach read from `indicators.yaml`, and a weight-sensitivity table.
+- `calibration.sensitivity()` and `/calib/sensitivity` for the reliability view. Calibration error messages now name
+  the Calibrate steps instead of "step 1C".
+- Tests added for the cfr guard, the sensitivity estimate and the congestion changes (102 tests in the full suite on the
+  working machine).
+
+## 2026-10-22
+- Field data guide (Markdown and PDF), rewritten in ASD-STE100 style: what to collect on site.
+
+## 2026-10-21
+- 10-minute trial run checklist with alignment tips; handoff for finishing the trial run with another agent.
+
+## 2026-10-20
+- **Editor, review and SUMO nodes.** Problems, alternatives, pre-SUMO scoring, MCE, SUMO runs and comparison as
+  editor nodes; Open in SUMO button; comparison preview shows both signal plans and the simulated change.
+- Review node flags low-confidence, class-changing, vanished, short and random tracks with cropped pictures.
+- Live view while detection runs; run log shows inputs, settings, gate, cache decision, outputs and a final checklist.
+- UVH-26 detector config (Indian traffic cameras, auto-rickshaw class).
+- **Calibrate page** first version: ground points, counting lines, approach areas, road widths, single points across the junction.
+- Gate checks (O3, O4, O6), Edit Config modal, `/config` and `/gate_check`, background worker; single-instance editor.
+- Signal timing logger page and `pattom count-check` (manual versus automatic counts).
+- Decisions O3, O4, O6 recorded (D16 to D18), guide pending. Beta audit fixes and status.
+- Several fixes: previews after restart, overlay alignment, quiet dropped connections, failed nodes show the real error.
+
+## 2026-10-19
+- Node-graph pipeline over the pattom stages, with CLI (`pattom graph`) and the first visual editor; first_run starter graph.
+
+## 2026-10-15
+- Signal phases, stopped delay, queue, V/C indicator table, CO2 estimate and congestion index.
+
+## 2026-10-14
+- Restart from the PRD and architecture documents (`docs/project/`).
+- Detection (stage C) and ByteTrack tracking (stage D).
+- Ground mapping, drift check and counting lines.
