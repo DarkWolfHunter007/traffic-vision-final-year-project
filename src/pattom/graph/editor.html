@@ -721,8 +721,11 @@
 <div id="modal">
   <div class="modal-box">
     <div class="modal-header">
-      <span id="modalTitle">Node Preview</span>
-      <button id="closeModalBtn">&times;</button>
+      <div style="display:flex; align-items:center; gap:12px;">
+        <button id="backBtn" class="primary" title="Close this result and return to the pipeline (Esc)">&larr; Back to pipeline</button>
+        <span id="modalTitle">Node Preview</span>
+      </div>
+      <button id="closeModalBtn" title="Close (Esc)">&times;</button>
     </div>
     <div class="modal-body" id="modalBody"></div>
   </div>
@@ -1386,7 +1389,16 @@ function renderValidation() {
 
 // Result Preview Modal
 const modal = document.getElementById("modal");
-document.getElementById("closeModalBtn").onclick = () => { modal.classList.remove("open"); };
+function closeModal() {
+  modal.classList.remove("open");
+  if (/^#preview=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+}
+document.getElementById("closeModalBtn").onclick = closeModal;
+document.getElementById("backBtn").onclick = closeModal;
+modal.addEventListener("mousedown", (ev) => { if (ev.target === modal) closeModal(); });
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && modal.classList.contains("open") && !document.getElementById("configModal").classList.contains("open")) closeModal();
+});
 
 function openPreviewModal(nodeId) {
   const title = document.getElementById("modalTitle");
