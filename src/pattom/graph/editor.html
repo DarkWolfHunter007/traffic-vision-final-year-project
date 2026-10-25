@@ -1592,6 +1592,18 @@ function openPreviewModal(nodeId) {
       if (data.notes && data.notes.length) {
         const n = document.createElement("div"); n.style.cssText = "width:100%; color:var(--text-muted); font-size:12px;"; n.textContent = data.notes.join("; "); head.appendChild(n);
       }
+      const info = document.createElement("div");
+      info.style.cssText = "width:100%; display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--text-muted);";
+      const counter = document.createElement("b"); counter.style.color = "var(--text)";
+      const updateCount = () => { counter.textContent = `${data.flags.filter(x => x.correction).length} of ${data.flags.length} reviewed`; };
+      updateCount();
+      const exp = document.createElement("button"); exp.className = "node-btn"; exp.textContent = "Export training set";
+      exp.title = "Save the corrected frames and labels in YOLO format (labels/yolo_corrections). Nothing is trained.";
+      exp.onclick = () => fetch("/review/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run: data.run }) })
+        .then(r => r.json()).then(res => alert(res.error ? res.error : `Saved ${res.images} frames with ${res.boxes} boxes (${res.reviewed_boxes} checked by you) to ${res.folder}. Nothing was trained.`));
+      const help = document.createElement("span");
+      help.textContent = "Pick the right class, mark a false detection, or confirm. Saved decisions are used the next time you run the ground box (press Run). Your detections and tracks are never edited.";
+      info.append(counter, exp, help); head.appendChild(info);
       const grid = document.createElement("div");
       grid.style.cssText = "display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;";
       const show = (reason) => {
@@ -1602,6 +1614,29 @@ function openPreviewModal(nodeId) {
           c.innerHTML = `<img src="${f.crop_url}" style="display:block; width:100%; background:#000;" loading="lazy">
             <div style="padding:6px 8px; font-size:12px;"><b>#${f.track_id} ${f.class}</b> · conf ${(+f.confidence).toFixed(2)} · ${(+f.time_s).toFixed(1)} s<br>
             <span style="color:var(--warn);">${f.reason}</span> <span style="color:var(--text-muted);">${f.detail}</span></div>`;
+          const ctl = document.createElement("div");
+          ctl.style.cssText = "padding:6px 8px; border-top:1px solid var(--panel-border); display:grid; gap:6px; font-size:12px;";
+          const status = document.createElement("div");
+          const draw = () => {
+            const k = f.correction;
+            status.innerHTML = k ? `<b style="color:var(--ok);">Saved: ${k.action === "set_class" ? "it is a " + k.new_class : k.action === "not_vehicle" ? "not a vehicle" : "confirmed correct"}</b>`
+                                 : `<span style="color:var(--text-muted);">Not reviewed yet</span>`;
+          };
+          const send = (action, newClass) => fetch("/review/correct", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ run: data.run, track_id: f.track_id, action, new_class: newClass || "", flag_id: f.flag_id }) })
+            .then(r => r.json()).then(res => {
+              if (res.error) { alert(res.error); return; }
+              f.correction = action === "undo" ? null : { action, new_class: newClass || "" }; draw(); updateCount();
+            });
+          const sel = document.createElement("select"); sel.style.cssText = "flex:1; min-width:0;";
+          (data.classes || []).forEach(k => { const o = document.createElement("option"); o.value = k; o.textContent = k; if (k === f.class) o.selected = true; sel.appendChild(o); });
+          const mk = (txt, fn, tip) => { const b = document.createElement("button"); b.className = "node-btn"; b.textContent = txt; b.title = tip || ""; b.onclick = fn; return b; };
+          const r1 = document.createElement("div"); r1.style.cssText = "display:flex; gap:6px;";
+          r1.append(sel, mk("Set class", () => send("set_class", sel.value), "This track is really the class on the left"));
+          const r2 = document.createElement("div"); r2.style.cssText = "display:flex; gap:6px; flex-wrap:wrap;";
+          r2.append(mk("Not a vehicle", () => send("not_vehicle"), "A false detection: leave it out of counts and delay"),
+                    mk("It is correct", () => send("confirmed"), "The class is right"), mk("Undo", () => send("undo"), "Remove my decision for this track"));
+          draw(); ctl.append(status, r1, r2); c.appendChild(ctl);
           grid.appendChild(c);
         });
       };

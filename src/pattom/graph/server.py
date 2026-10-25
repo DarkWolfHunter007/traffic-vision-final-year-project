@@ -537,9 +537,16 @@ def generate_node_preview(node_id: str, spec: dict[str, Any] | None = None) -> d
             base = Path(path).parent.parent
             with open(path, newline="", encoding="utf-8") as f:
                 flags = list(csv.DictReader(f))
+            from pattom import corrections as corr
+
+            saved = corr.load(base.name)
             for fl in flags:
                 fl["crop_url"] = _media_rel(str(base / fl["crop"]))
+                c = saved.get(int(fl["track_id"]))
+                fl["correction"] = {"action": c["action"], "new_class": c["new_class"], "saved_at": c["saved_at"]} if c else None
             res["flags"] = flags
+            res["run"] = base.relative_to(REPO_ROOT).as_posix()
+            res["classes"] = list(corr.CLASSES)
             res["notes"] = _run_notes(Path(path).parent / "review_flags.run.json")
         return res
 
@@ -1080,6 +1087,26 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"saved": True, "path": req_path})
                 except Exception as e:
                     self._json(422, {"error": f"Invalid YAML: {e}"})
+
+            elif route in ("/review/correct", "/review/export"):
+                from pattom import corrections as corr
+
+                run_dir = (REPO_ROOT / str(payload.get("run", ""))).resolve()
+                if REPO_ROOT / "runs" not in run_dir.parents or not (run_dir / "track_summary.csv").is_file():
+                    self._json(400, {"error": "That run folder was not found."})
+                    return
+                try:
+                    if route == "/review/correct":
+                        row = corr.save(run_dir, int(payload.get("track_id")), str(payload.get("action", "")),
+                                        str(payload.get("new_class", "")), str(payload.get("flag_id", "")), str(payload.get("note", "")))
+                        self._json(200, {"saved": row})
+                    else:
+                        video = REPO_ROOT / "data" / "cfr" / f"{run_dir.name}.mp4"
+                        if not video.is_file():
+                            video = REPO_ROOT / "data" / "undistorted" / f"{run_dir.name}.mp4"
+                        self._json(200, corr.export_yolo(run_dir, video))
+                except (corr.CorrectionError, ValueError, TypeError) as e:
+                    self._json(400, {"error": str(e)})
 
             elif route == "/pick_file":
                 res = pick_file_dialog(str(payload.get("kind", "open")), str(payload.get("initial", "")),
