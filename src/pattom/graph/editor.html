@@ -636,6 +636,7 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
       Stop
     </button>
+    <button id="sheetBtn" title="Add the Results sheet to the graph if it is missing, run it, and open the PDF">Results sheet (PDF)</button>
   </div>
 
   <div class="btn-group">
@@ -1332,6 +1333,14 @@ function renderInspector() {
   prevBtn.textContent = "Open Result Preview";
   prevBtn.onclick = () => openPreviewModal(id);
   panel.appendChild(prevBtn);
+  if (n.type === "congestion" || n.type === "indicators") {
+    const sb = document.createElement("button");
+    sb.className = "primary"; sb.style.marginTop = "6px";
+    sb.textContent = "Open results sheet (PDF)";
+    sb.title = "Adds the Results sheet box if it is missing, runs it, and opens the PDF";
+    sb.onclick = () => openResultsSheet();
+    panel.appendChild(sb);
+  }
 }
 
 // Drawer Tabs
@@ -1871,6 +1880,33 @@ const runBtn = document.getElementById("runBtn");
 const runSelectedBtn = document.getElementById("runSelectedBtn");
 const stopBtn = document.getElementById("stopBtn");
 
+// One click: make sure a Results sheet box is wired to the congestion box, run up to it, then show the PDF.
+let pendingSheetPreview = null;
+function openResultsSheet() {
+  if (executionState.state === "running") { alert("A run is in progress. Wait for it to finish, then press this again."); return; }
+  const cong = Object.keys(graph.nodes).find((k) => graph.nodes[k].type === "congestion");
+  if (!cong) { alert("This graph has no congestion box. Add one and run it first (or press Load example pipeline)."); return; }
+  let id = Object.keys(graph.nodes).find((k) => graph.nodes[k].type === "results_report");
+  if (!id) {
+    pushHistory();
+    id = "results_report";
+    const cp = graph.nodes[cong].pos || [1600, 40];
+    graph.nodes[id] = { type: "results_report", params: { config: "configs/indicators.yaml", signal_log: "configs/signal_log.csv", formula: "configs/congestion.yaml" }, pos: [cp[0], cp[1] + 150] };
+    appendLog("Added a Results sheet (PDF) box under the congestion box.", "sys");
+  }
+  if (!graph.edges.some((e) => e.to === id + ".index")) graph.edges.push({ from: cong + ".index", to: id + ".index" });
+  selectedNodeId = id; render(); renderInspector();
+  pendingSheetPreview = id;
+  appendLog("Making the results sheet (earlier steps are reused)...", "sys");
+  updateRunState("running");
+  fetch("/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ graph, target_node_id: id }) })
+    .then((r) => r.json()).then((res) => {
+      if (!res.started) { appendLog(`Run error: ${res.error}`, "sys"); updateRunState("idle"); pendingSheetPreview = null; alert(res.error || "The run could not start."); }
+    });
+}
+document.addEventListener("DOMContentLoaded", () => { const b = document.getElementById("sheetBtn"); if (b) b.onclick = openResultsSheet; });
+const _sb = document.getElementById("sheetBtn"); if (_sb) _sb.onclick = openResultsSheet;
+
 function updateRunState(st) {
   executionState.state = st;
   runBtn.disabled = (st === "running");
@@ -2144,6 +2180,11 @@ function initEventSource() {
         updateRunState(msg.data.state);
         appendLog(`Pipeline finished with state: ${msg.data.state}`, "sys");
         render();
+        if (pendingSheetPreview) {
+          const sid = pendingSheetPreview; pendingSheetPreview = null;
+          if (executionState.status[sid] === "completed" || executionState.status[sid] === "cached") openPreviewModal(sid);
+          else alert("The results sheet could not be made. Select its box and read the reason in the panel on the right.");
+        }
       } else if (msg.type === "error") {
         updateRunState("failed");
         appendLog(`Run stopped with an error: ${msg.data.error}`, "sys");
