@@ -127,3 +127,12 @@ def test_locked_gate_refusal_in_run_graph():
         NODE_TYPES.pop("mock_gated", None)
 
 
+
+
+def test_cfr_output_must_differ_from_source():
+    import pytest as _pytest
+    from pattom.graph import GraphError, validate_graph
+
+    spec = {"nodes": {"cfr": {"type": "cfr", "params": {"video": "data/cfr/a.mp4", "out": "data/cfr/a.mp4", "slot": "t", "fps": 30}}}, "edges": []}
+    with _pytest.raises(GraphError, match="same file as the Source Video"):
+        validate_graph(spec)

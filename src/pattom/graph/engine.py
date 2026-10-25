@@ -44,6 +44,7 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "emissions": ("emissions.py", "register.py", "values.py", "runmeta.py"),
     "indicators": ("indicators.py", "capacity.py", "signals.py", "register.py", "values.py", "runmeta.py"),
     "congestion": ("congestion.py", "runmeta.py"),
+    "results_report": ("report.py", "indicators.py", "congestion.py", "capacity.py", "register.py"),
     "problems": ("analysis.py", "tables.py", "runmeta.py"),
     "alternatives": ("alternatives.py", "signals.py", "capacity.py", "tables.py", "register.py"),
     "pre_sumo": ("alternatives.py", "capacity.py", "tables.py", "register.py"),
@@ -52,7 +53,7 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "sumo_run": ("sumo.py", "tables.py"),
     "comparison": ("sumo.py", "tables.py", "register.py"),
 }
-USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "comparison"}
+USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "comparison", "results_report"}
 
 # Files a stage reads from its input's folder besides the input itself.
 IMPLICIT_INPUTS: dict[str, tuple[str, ...]] = {
@@ -121,6 +122,16 @@ def validate_graph(spec: dict[str, Any]) -> list[str]:
     for node_id, node in nodes.items():
         if node.get("type") not in NODE_TYPES:
             raise GraphError(f"Node {node_id!r} has unknown type {node.get('type')!r}")
+
+    for node_id, node in nodes.items():
+        if node.get("type") == "cfr":
+            prm = node.get("params") or {}
+            src, dst = prm.get("video"), prm.get("out")
+            if src and dst and (REPO_ROOT / str(src)).resolve() == (REPO_ROOT / str(dst)).resolve():
+                raise GraphError(
+                    f"Node {node_id!r}: the Output MP4 Path is the same file as the Source Video ({src}). "
+                    "Set Source Video to the original recording (for example raw-video/trial_10min.mov) "
+                    "and keep Output MP4 Path as the new constant-frame-rate copy (for example data/cfr/trial_10min.mp4).")
 
     fed: set[tuple[str, str]] = set()
     deps: dict[str, set[str]] = {n: set() for n in nodes}

@@ -29,6 +29,7 @@ PORT_COLORS: dict[str, str] = {
     "emissions": "#f97316",   # Orange
     "indicators": "#3b82f6",  # Blue
     "index": "#14b8a6",       # Teal
+    "report": "#e11d48",      # Rose
 }
 
 
@@ -320,8 +321,23 @@ class NodeType:
 def _cfr(inputs, p):
     from pattom.prepare import to_cfr
 
-    to_cfr(_path(p["video"]), _path(p["out"]), float(p["fps"]), str(p["slot"]))
-    return {"video": str(_path(p["out"]))}
+    src, dst, fps = _path(p["video"]), _path(p["out"]), float(p["fps"])
+    meta = dst.with_suffix(".run.json")
+    if dst.is_file() and meta.is_file() and src.is_file():
+        from pattom.runmeta import sha256_file
+
+        try:
+            done = json.loads(meta.read_text(encoding="utf-8"))
+            same = (done.get("parameters", {}).get("source_sha256") == sha256_file(src)
+                    and float(done.get("fps", 0)) == fps
+                    and done.get("video_sha256") == sha256_file(dst))
+        except (OSError, ValueError):
+            same = False
+        if same:
+            print(f"Reusing {dst.name}: its run record shows it was made from this exact source at {fps:g} fps.", flush=True)
+            return {"video": str(dst)}
+    to_cfr(src, dst, fps, str(p["slot"]))
+    return {"video": str(dst)}
 
 
 def _undistort(inputs, p):
@@ -389,6 +405,12 @@ def _congestion(inputs, p):
     from pattom.congestion import run_congestion
 
     return {"index": str(run_congestion(_path(inputs["indicators"]), _path(p["formula"])))}
+
+
+def _results_report(inputs, p):
+    from pattom.report import build_pdf
+
+    return {"report": str(build_pdf(_path(inputs["index"]), _path(p["config"]), _path(p["signal_log"]), _path(p["formula"])))}
 
 
 
@@ -689,6 +711,20 @@ _TYPES = [
             "formula": {"type": "file", "label": "Congestion Formula YAML (O4)", "filter": [".yaml", ".yml"], "default": _cfg("congestion.yaml"), "required": True},
         },
         gate_checker=check_gate_o4,
+    ),
+    NodeType(
+        name="results_report",
+        label="Results sheet (PDF)",
+        category="Analysis & Emissions",
+        inputs=(_P("index", "index"),),
+        outputs=(_P("report", "report"),),
+        params={"config": _cfg("indicators.yaml"), "signal_log": _cfg("signal_log.csv"), "formula": _cfg("congestion.yaml")},
+        run=_results_report,
+        param_schema={
+            "config": {"type": "file", "label": "Indicators Config YAML", "filter": [".yaml", ".yml"], "default": _cfg("indicators.yaml"), "required": True},
+            "signal_log": {"type": "file", "label": "Signal Log CSV", "filter": [".csv"], "default": _cfg("signal_log.csv"), "required": True},
+            "formula": {"type": "file", "label": "Congestion Formula YAML", "filter": [".yaml", ".yml"], "default": _cfg("congestion.yaml"), "required": True},
+        },
     ),
     NodeType(
         name="problems",
