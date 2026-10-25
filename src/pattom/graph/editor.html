@@ -1248,10 +1248,41 @@ function renderInspector() {
         if (sel.value) {
           inp.value = sel.value;
           onParamChange(key, sel.value);
+          refreshCaption();
         }
       };
       row.append(inp, sel);
-      grp.append(lbl, row);
+      // Full path as the pipeline reads it, plus this PC's own file chooser and folder opener
+      const cap = document.createElement("div");
+      cap.style.cssText = "font-size:11px; color:var(--text-muted); margin-top:3px; word-break:break-all;";
+      const btns = document.createElement("div");
+      btns.style.cssText = "display:flex; gap:6px; margin-top:4px; flex-wrap:wrap;";
+      const mk = (txt, tip) => { const b = document.createElement("button"); b.textContent = txt; b.title = tip; b.style.cssText = "font-size:11px; padding:2px 8px;"; return b; };
+      const chooseBtn = mk("Choose file...", "Open this PC's file window to pick a file from any folder");
+      const folderBtn = mk("Open folder", "Show this file's folder in File Explorer");
+      const refreshCaption = () => {
+        fetch("/resolve?path=" + encodeURIComponent(inp.value)).then(r => r.json()).then(d => {
+          cap.title = d.absolute || "";
+          cap.textContent = d.absolute ? d.absolute + (d.exists ? "" : "  (not found yet)") + (d.absolute && !d.inside_repo ? "  (outside the project folder)" : "") : "No file chosen";
+          cap.style.color = d.absolute && !d.exists && key !== "out" ? "var(--warn)" : "var(--text-muted)";
+        }).catch(() => {});
+      };
+      inp.addEventListener("change", refreshCaption);
+      refreshCaption();
+      chooseBtn.onclick = () => {
+        chooseBtn.disabled = true; chooseBtn.textContent = "Waiting for the file window...";
+        fetch("/pick_file", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: key === "out" ? "save" : "open", initial: inp.value, exts: field.filter || [], title: field.label || key }) })
+          .then(r => r.json()).then(res => {
+            if (res.path) { inp.value = res.path; onParamChange(key, res.path); refreshCaption(); }
+            else if (res.error) alert(res.error);
+          }).catch(e => alert("Could not open the file window: " + e.message))
+          .finally(() => { chooseBtn.disabled = false; chooseBtn.textContent = "Choose file..."; });
+      };
+      folderBtn.onclick = () => fetch("/open_folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: inp.value }) })
+        .then(r => r.json()).then(res => { if (res.error) alert(res.error); });
+      btns.append(chooseBtn, folderBtn);
+      grp.append(lbl, row, cap, btns);
     } else if (field.type === "number") {
       const inp = document.createElement("input");
       inp.type = "number";

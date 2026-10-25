@@ -547,6 +547,78 @@ def scan_run_history() -> list[dict[str, Any]]:
     return records
 
 
+def _resolve_any(raw: str) -> dict[str, Any]:
+    """Absolute form of a path as the pipeline will read it (relative paths are inside the project)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return {"absolute": "", "exists": False, "is_dir": False, "inside_repo": False}
+    p = Path(raw)
+    p = p if p.is_absolute() else REPO_ROOT / p
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    inside = p == REPO_ROOT or REPO_ROOT in p.parents
+    return {"absolute": str(p), "exists": p.exists(), "is_dir": p.is_dir(), "inside_repo": inside}
+
+
+_PICK_SCRIPT = (
+    "import json, sys\n"
+    "a = json.loads(sys.argv[1])\n"
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "root = tk.Tk(); root.withdraw(); root.attributes('-topmost', True)\n"
+    "types = [('Allowed files', ' '.join('*' + e for e in a['exts']))] if a['exts'] else []\n"
+    "types.append(('All files', '*.*'))\n"
+    "kw = dict(title=a['title'], initialdir=a['initialdir'], filetypes=types, parent=root)\n"
+    "if a['kind'] == 'save':\n"
+    "    p = filedialog.asksaveasfilename(defaultextension=(a['exts'][0] if a['exts'] else ''), confirmoverwrite=False, **kw)\n"
+    "else:\n"
+    "    p = filedialog.askopenfilename(**kw)\n"
+    "print(p or '')\n"
+)
+
+
+def pick_file_dialog(kind: str, initial: str, exts: list[str], title: str) -> dict[str, Any]:
+    """Open this PC's own file chooser (the editor runs locally) and return what was picked."""
+    if kind not in ("open", "save"):
+        return {"error": "kind must be open or save"}
+    start = Path(_resolve_any(initial)["absolute"] or REPO_ROOT)
+    initialdir = start if start.is_dir() else (start.parent if start.parent.is_dir() else REPO_ROOT)
+    clean_exts = sorted({str(e).lower() for e in exts if str(e).startswith(".")})
+    args = json.dumps({"kind": kind, "initialdir": str(initialdir), "exts": clean_exts, "title": title or "Choose a file"})
+    try:
+        out = subprocess.run([sys.executable, "-c", _PICK_SCRIPT, args], capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return {"cancelled": True}
+    if out.returncode != 0:
+        return {"error": "The file chooser could not open here (" + (out.stderr.strip().splitlines() or ["unknown error"])[-1] + ")."}
+    chosen = out.stdout.strip()
+    if not chosen:
+        return {"cancelled": True}
+    info = _resolve_any(chosen)
+    shown = Path(info["absolute"]).relative_to(REPO_ROOT).as_posix() if info["inside_repo"] and info["absolute"] != str(REPO_ROOT) else info["absolute"]
+    return {"path": shown, **info}
+
+
+def open_in_file_manager(raw: str) -> dict[str, Any]:
+    info = _resolve_any(raw)
+    p = Path(info["absolute"]) if info["absolute"] else REPO_ROOT
+    target = p if p.exists() else p.parent
+    if not target.exists():
+        return {"error": "That folder does not exist yet."}
+    if sys.platform == "win32":
+        if p.is_file():
+            subprocess.Popen(["explorer", "/select,", str(p)])
+        else:
+            os.startfile(str(target))  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(p)] if p.is_file() else ["open", str(target)])
+    else:
+        subprocess.Popen(["xdg-open", str(target if target.is_dir() else target.parent)])
+    return {"opened": str(target)}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
         self.send_response(code)
@@ -670,6 +742,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, b"calibrate.html missing")
                 return
             self._send(200, CALIBRATE_HTML.read_bytes(), "text/html; charset=utf-8")
+
+        elif route == "/resolve":
+            self._json(200, _resolve_any(qs.get("path", [""])[0]))
 
         elif route in ("/ui.css", "/ui.js"):
             asset = Path(__file__).with_name(route[1:])
@@ -941,6 +1016,15 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"saved": True, "path": req_path})
                 except Exception as e:
                     self._json(422, {"error": f"Invalid YAML: {e}"})
+
+            elif route == "/pick_file":
+                res = pick_file_dialog(str(payload.get("kind", "open")), str(payload.get("initial", "")),
+                                       list(payload.get("exts") or []), str(payload.get("title", "")))
+                self._json(400 if "error" in res else 200, res)
+
+            elif route == "/open_folder":
+                res = open_in_file_manager(str(payload.get("path", "")))
+                self._json(400 if "error" in res else 200, res)
 
             elif route == "/gate_check":
                 node_type_name = payload.get("type")
