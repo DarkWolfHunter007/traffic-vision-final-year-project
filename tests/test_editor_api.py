@@ -131,3 +131,22 @@ def test_preview_follows_the_cfr_settings_not_the_last_run(tmp_path, monkeypatch
     assert got and Path(got["detections"]).parent.name == "old"
     # cfr now points at a video that has no results: never show the old video's results (cache or not)
     assert server._get_node_outputs("detect", spec("data/cfr/new.mp4")) is None
+
+
+def test_preview_finds_results_when_the_cfr_slot_differs_from_the_run_slot(tmp_path, monkeypatch):
+    """The cfr box can carry another slot than detect (which wrote the run folder): the results must still be found."""
+    from pattom.graph import server
+
+    monkeypatch.setattr(server, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(server, "CACHE_DIR", tmp_path / "cache")
+    (tmp_path / "data/cfr").mkdir(parents=True)
+    (tmp_path / "data/cfr/v.mp4").write_bytes(b"x")
+    run = tmp_path / "runs/test/v"
+    run.mkdir(parents=True)
+    (run / "results_report.pdf").write_bytes(b"%PDF-")
+    spec = {"nodes": {"cfr": {"type": "cfr", "params": {"video": "x.mov", "out": "data/cfr/v.mp4", "slot": "trial"}},
+                      "congestion": {"type": "congestion", "params": {}},
+                      "results_report": {"type": "results_report", "params": {}}},
+            "edges": [{"from": "cfr.video", "to": "congestion.indicators"}, {"from": "congestion.index", "to": "results_report.index"}]}
+    got = server._get_node_outputs("results_report", spec)
+    assert got and Path(got["report"]).name == "results_report.pdf"

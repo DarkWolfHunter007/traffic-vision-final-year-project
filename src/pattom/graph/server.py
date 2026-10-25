@@ -245,9 +245,16 @@ def _outputs_from_settings(node_id: str, spec: dict[str, Any]) -> dict[str, str]
     if not up:
         return None
     video, slot_up = up
-    folder = REPO_ROOT / "runs" / (prm.get("slot") or slot_up or "test") / video.stem
     key, name = _RUN_FILES[t]
-    return {key: str(folder / name)} if (folder / name).is_file() else {}  # {} = known video, nothing made for it yet
+    # The run folder is runs/<slot>/<video name>. The slot a box used is not always the cfr box's slot (detect has
+    # its own), so try this box's and the cfr box's slot first, then any slot, newest first.
+    wanted = [x for x in (prm.get("slot"), slot_up) if x]
+    for slot in wanted:
+        f = REPO_ROOT / "runs" / slot / video.stem / name
+        if f.is_file():
+            return {key: str(f)}
+    found = sorted((REPO_ROOT / "runs").glob(f"*/{video.stem}/{name}"), key=lambda f: f.stat().st_mtime, reverse=True)
+    return {key: str(found[0])} if found else {}  # {} = known video, nothing made for it yet
 
 
 def _get_node_outputs(node_id: str, spec: dict[str, Any] | None = None) -> dict[str, str] | None:
