@@ -88,3 +88,18 @@ def test_run_detection_writes_csv_and_metadata(tmp_path):
     meta = json.loads((tmp_path / "run" / "detections.run.json").read_text())
     assert meta["stage"] == "C.detection"
     assert meta["parameters"]["ignored_label_counts"] == {"person": 10}
+
+
+def test_live_preview_never_stops_detection(tmp_path, monkeypatch):
+    """A locked live_preview.jpg (the browser reading it on Windows) skips that frame instead of raising."""
+    import numpy as np
+    from pathlib import Path as _Path
+    from pattom import detection
+
+    def locked(self, target):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(_Path, "replace", locked)
+    image = np.zeros((72, 128, 3), dtype=np.uint8)
+    detection._write_live(tmp_path / "live_preview.jpg", image, [], 1, 10, 30.0)  # must not raise
+    assert not (tmp_path / "live_preview.tmp.jpg").exists()

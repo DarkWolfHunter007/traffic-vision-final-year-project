@@ -158,9 +158,25 @@ def _write_live(path: Path, image, dets: list[dict], frame: int, total: int, fps
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
     cv2.putText(view, f"frame {frame}/{total}  t={frame / fps:.1f}s  boxes={len(dets)}", (10, 24),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+    # The picture is for display only. On Windows the browser may be reading the file at this moment,
+    # so a failed swap is retried briefly and then the frame is skipped; it must never stop detection.
+    import time
+
     tmp = path.with_suffix(".tmp.jpg")
-    cv2.imwrite(str(tmp), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
-    tmp.replace(path)
+    try:
+        cv2.imwrite(str(tmp), view, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        for _ in range(5):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:
+                time.sleep(0.05)
+    except OSError:
+        pass
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detector | None = None,
