@@ -33,6 +33,13 @@ def _read(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+def _box_iou(a: list[float], b: list[float]) -> float:
+    iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    inter = max(0.0, iw) * max(0.0, ih)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 def find_flags(tracks_csv: Path, frame_w: int, frame_h: int, video_end_s: float, p: dict[str, Any]) -> list[dict]:
     by_track: dict[int, list[dict[str, str]]] = defaultdict(list)
     for r in _read(tracks_csv):
@@ -68,6 +75,31 @@ def find_flags(tracks_csv: Path, frame_w: int, frame_h: int, video_end_s: float,
         if len(obs) < min_boxes:
             add(tid, "short", f"only {len(obs)} box(es)", obs[len(obs) // 2])
             flagged.add(tid)
+    notes_file = Path(tracks_csv).parent / "checker_notes.csv"
+    min_dis = int(p.get("models_disagree_min", 3) or 0)
+    if min_dis > 0 and notes_file.is_file():
+        # Primary and checker detection: tracks whose boxes the checking model gave another class are worth a look.
+        frames: dict[int, list[tuple[int, dict[str, str]]]] = defaultdict(list)
+        for tid, obs in by_track.items():
+            for r in obs:
+                frames[int(r["frame"])].append((tid, r))
+        hits: dict[int, list[tuple[dict[str, str], str]]] = defaultdict(list)
+        for n in _read(notes_file):
+            if n["kind"] != "disagree":
+                continue
+            box = [float(n[k]) for k in ("x1", "y1", "x2", "y2")]
+            best, best_iou = None, 0.8
+            for tid, r in frames.get(int(n["frame"]), []):
+                v = _box_iou(box, [float(r[k]) for k in ("x1", "y1", "x2", "y2")])
+                if v >= best_iou:
+                    best, best_iou = (tid, r), v
+            if best:
+                hits[best[0]].append((best[1], n["checker_class"]))
+        for tid, hs in sorted(hits.items()):
+            if len(hs) >= min_dis:
+                said = max({c for _, c in hs}, key=[c for _, c in hs].count)
+                add(tid, "models_disagree", f"checking model said {said} on {len(hs)} of {len(by_track[tid])} boxes", hs[0][0])
+                flagged.add(tid)
     rest = [t for t in sorted(by_track) if t not in flagged]
     for tid in random.Random(int(p["seed"])).sample(rest, min(n_random, len(rest))):
         obs = by_track[tid]

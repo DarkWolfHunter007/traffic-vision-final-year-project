@@ -36,6 +36,7 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "cfr": ("prepare.py", "runmeta.py"),
     "undistort": ("prepare.py", "runmeta.py"),
     "detect": ("detection.py", "boxes.py", "prepare.py", "runmeta.py"),
+    "detect_ensemble": ("detection.py", "detection_ensemble.py", "boxes.py", "prepare.py", "runmeta.py"),
     "track": ("tracking.py", "kalman.py", "boxes.py", "runmeta.py"),
     "ground": ("ground.py", "corrections.py", "runmeta.py"),
     "review": ("review.py",),
@@ -210,9 +211,20 @@ def _resolve_file_path(val: Any) -> Path | None:
 
 def compute_cache_key(node_type_name: str, inputs: dict[str, Any], params: dict[str, Any]) -> str:
     """Hash of inputs content + params + config contents + model weights + code rev."""
+    code_name = node_type_name
+    orig_params = params
+    if node_type_name == "detect":
+        # One model: the settings for two models are left out, so the key (and any saved result) is what it was before.
+        if params.get("mode") in ("two_models", "primary_checker"):
+            code_name = "detect_ensemble"
+        else:
+            second = params.get("mode") == "second_only"
+            params = {k: v for k, v in params.items() if k not in ("mode", "config2", "ensemble")}
+            if second:  # the second model's own config is the one that counts
+                params["config"] = orig_params["config2"]
     h = hashlib.sha256()
     h.update(node_type_name.encode("utf-8"))
-    h.update(stage_code_hash(node_type_name).encode("utf-8"))
+    h.update(stage_code_hash(code_name).encode("utf-8"))
 
     # Hash input files by content
     for port_name in sorted(inputs.keys()):

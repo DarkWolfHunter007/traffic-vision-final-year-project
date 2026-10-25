@@ -137,6 +137,41 @@ def check_gate_o6(params: dict[str, Any]) -> dict[str, Any]:
         }
 
 
+def check_gate_detect(params: dict[str, Any]) -> dict[str, Any]:
+    """Two-model detection needs its fusion settings (O7): weights, overlap and the class authority are not defaulted."""
+    mode = params.get("mode") or "one_model"
+    if mode == "second_only":
+        second_cfg = _path(params.get("config2") or _cfg("detection_uvh26.yaml"))
+        shown = second_cfg.relative_to(REPO_ROOT) if second_cfg.is_relative_to(REPO_ROOT) else second_cfg
+        if not second_cfg.is_file():
+            return {"decision": "O7", "title": "Detector choice (O7)", "version": None, "locked": True, "config": str(shown),
+                    "approved": False, "reason": f"Model 2 only: the second model config {shown} was not found."}
+        return {"decision": "O7", "title": "Detector choice (O7)", "version": None, "locked": False, "config": str(shown),
+                "approved": True, "reason": f"Model 2 only: {second_cfg.name}. Nothing else to set."}
+    cfg = _path(params.get("config") or _cfg("detection.yaml"))
+    rel = lambda p: str(p.relative_to(REPO_ROOT) if p.is_relative_to(REPO_ROOT) else p)  # noqa: E731
+    base = {"decision": "O7", "title": "Detector choice (O7)", "version": None}
+    if mode not in ("two_models", "primary_checker"):
+        return {**base, "locked": False, "config": rel(cfg), "reason": "One model: " + cfg.name + ". Nothing else to set.", "approved": True}
+    ens = _path(params.get("ensemble") or _cfg("detection_ensemble.yaml"))
+    second = _path(params.get("config2") or _cfg("detection_uvh26.yaml"))
+    if not second.is_file():
+        return {**base, "locked": True, "config": rel(cfg), "approved": False, "reason": f"Two models: the second detection config {rel(second)} was not found."}
+    checker = mode == "primary_checker"
+    if not ens.is_file():
+        return {**base, "locked": True, "config": rel(ens), "approved": False,
+                "reason": f"Two models: copy configs/detection_ensemble.example.yaml to {rel(ens)} and fill in the fusion settings."}
+    try:
+        from pattom.detection_ensemble import EnsembleSettings
+
+        EnsembleSettings.load(ens, need_weights=not checker)
+    except ValueError as e:
+        return {**base, "locked": True, "config": rel(ens), "approved": False, "reason": str(e)}
+    return {**base, "locked": False, "config": rel(ens), "approved": True,
+            "reason": (f"{second.name} decides; {cfg.name} only checks it (overlap setting in {ens.name})." if checker
+                       else f"Two models ({cfg.name} + {second.name}) fused with the settings in {ens.name}.")}
+
+
 def check_gate_o3(params: dict[str, Any]) -> dict[str, Any]:
     """Check approval gate O3 (PCU table and approach widths)."""
     cfg_file = _path(params.get("config") or _cfg("indicators.yaml"))
@@ -350,7 +385,20 @@ def _undistort(inputs, p):
 def _detect(inputs, p):
     from pattom.detection import DetectionConfig, run_detection
 
-    return {"detections": str(run_detection(_path(inputs["video"]), str(p["slot"]), DetectionConfig.load(_path(p["config"])),
+    if p.get("mode") == "two_models":
+        from pattom.detection_ensemble import EnsembleSettings, run_detection_ensemble
+
+        return {"detections": str(run_detection_ensemble(
+            _path(inputs["video"]), str(p["slot"]), DetectionConfig.load(_path(p["config"])),
+            DetectionConfig.load(_path(p["config2"])), EnsembleSettings.load(_path(p["ensemble"])), live=True))}
+    if p.get("mode") == "primary_checker":
+        from pattom.detection_ensemble import EnsembleSettings, run_detection_checked
+
+        return {"detections": str(run_detection_checked(
+            _path(inputs["video"]), str(p["slot"]), DetectionConfig.load(_path(p["config2"])),
+            DetectionConfig.load(_path(p["config"])), EnsembleSettings.load(_path(p["ensemble"]), need_weights=False), live=True))}
+    cfg_file = p["config2"] if p.get("mode") == "second_only" else p["config"]
+    return {"detections": str(run_detection(_path(inputs["video"]), str(p["slot"]), DetectionConfig.load(_path(cfg_file)),
                                             live=True))}
 
 
@@ -540,7 +588,7 @@ def _comparison(inputs, p):
 def _review(inputs, p):
     from pattom.review import run_review
 
-    keys = ("low_confidence", "edge_margin_px", "min_boxes", "random_tracks", "seed", "max_per_reason")
+    keys = ("low_confidence", "edge_margin_px", "min_boxes", "random_tracks", "seed", "max_per_reason", "models_disagree_min")
     return {"flags": str(run_review(_path(inputs["tracks"]), _path(inputs["video"]), {k: p[k] for k in keys}))}
 
 
@@ -583,13 +631,23 @@ _TYPES = [
         category="Perception",
         inputs=(_P("video", "video"),),
         outputs=(_P("detections", "detections"),),
-        params={"slot": None, "config": _cfg("detection.yaml")},
+        params={"slot": None, "config": _cfg("detection.yaml"), "mode": "one_model",
+                "config2": _cfg("detection_uvh26.yaml"), "ensemble": _cfg("detection_ensemble.yaml")},
         run=_detect,
         required=("slot",),
         param_schema={
             "slot": {"type": "text", "label": "Slot Name", "suggestions": ["test", "offpeak", "peak"], "placeholder": "test", "required": True},
-            "config": {"type": "file", "label": "Detection Config YAML", "filter": [".yaml", ".yml"], "default": _cfg("detection.yaml"), "required": True},
+            "mode": {"type": "select", "label": "Which detector(s)", "options": [["one_model", "Model 1 only (config below)"],
+                                                                                   ["second_only", "Model 2 only (second model config)"],
+                                                                                   ["two_models", "Both models fused (weighted)"],
+                                                                                   ["primary_checker", "UVH-26 decides, general model only checks"]],
+                     "default": "one_model", "required": True,
+                     "description": "Fused and checker modes run both detectors on every frame (slower) and need the settings in the fusion file. Fused: boxes are weighted together. Checker: Model 2 (config2) decides, Model 1 (config) only cross-checks and raises review flags. Use another slot name to keep an earlier run."},
+            "config": {"type": "file", "label": "Detection Config YAML (model 1)", "filter": [".yaml", ".yml"], "default": _cfg("detection.yaml"), "required": True},
+            "config2": {"type": "file", "label": "Model 2 config (Model 2 only, or both)", "filter": [".yaml", ".yml"], "default": _cfg("detection_uvh26.yaml"), "required": False},
+            "ensemble": {"type": "file", "label": "Fusion settings (two models only)", "filter": [".yaml", ".yml"], "default": _cfg("detection_ensemble.yaml"), "required": False},
         },
+        gate_checker=check_gate_detect,
     ),
     NodeType(
         name="track",
@@ -611,7 +669,7 @@ _TYPES = [
         inputs=(_P("tracks", "tracks"), _P("video", "video")),
         outputs=(_P("flags", "flags"),),
         params={"low_confidence": 0.4, "edge_margin_px": 80, "min_boxes": 5, "random_tracks": 10, "seed": 1,
-                "max_per_reason": 60},
+                "max_per_reason": 60, "models_disagree_min": 3},
         run=_review,
         param_schema={
             "low_confidence": {"type": "number", "label": "Flag boxes below this confidence (tool setting)", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.05},
@@ -620,6 +678,7 @@ _TYPES = [
             "random_tracks": {"type": "number", "label": "Random tracks to check", "default": 10, "min": 0, "step": 1},
             "seed": {"type": "number", "label": "Random seed", "default": 1, "min": 0, "step": 1},
             "max_per_reason": {"type": "number", "label": "At most this many flags per reason (0 = all)", "default": 60, "min": 0, "step": 10},
+            "models_disagree_min": {"type": "number", "label": "Flag a track where the checking model disagreed on at least this many boxes (0 = off)", "default": 3, "min": 0, "step": 1},
         },
     ),
     NodeType(
