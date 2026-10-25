@@ -58,8 +58,8 @@
     overflow: hidden;
   }
 
-  /* Header */
-  header {
+  /* Toolbar (second row, under the shared top bar) */
+  .toolbar {
     height: 48px;
     background: var(--panel);
     border-bottom: 1px solid var(--panel-border);
@@ -576,23 +576,62 @@
     text-align: left;
   }
   table.data-table th { background: rgba(0, 0, 0, 0.2); }
+
+  #progressBar { flex: none; padding: 8px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--border); display: grid; gap: 5px; }
+  #progressBar[hidden] { display: none; }
+  .pg-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; flex-wrap: wrap; }
+  #pgTimes { font-weight: 500; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .pg-bar { height: 10px; border-radius: 6px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--border); }
+  .pg-bar.sm { height: 6px; }
+  .pg-fill { height: 100%; width: 0; background: var(--primary); transition: width .4s; }
+  .pg-fill.step { background: var(--ok); }
+  .pg-fill.step.indeterminate { width: 35% !important; background: repeating-linear-gradient(45deg, var(--ok) 0 10px, transparent 10px 20px); animation: pgslide 1.2s linear infinite alternate; }
+  .pg-fill.bad { background: var(--bad); }
+  @keyframes pgslide { from { margin-left: 0; } to { margin-left: 65%; } }
+  .pg-detail { font-size: 13px; color: var(--text-2); }
+  .pg-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); }
+  .chip.running { background: var(--primary); border-color: var(--primary); color: var(--primary-text); font-weight: 700; }
+  .chip.completed, .chip.cached { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+  .chip.failed { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); font-weight: 700; }
+  .chip.skipped, .chip.cancelled, .chip.locked { opacity: .6; text-decoration: line-through; }
+  .node-card.running { box-shadow: 0 0 0 3px var(--primary), 0 0 18px var(--primary); }
+  /* Shared tokens (ui.css) win over the editor's own palette so every page matches. */
+  .grp-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin: 0 2px 0 6px; }
+  .btn-group + .btn-group { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--panel-border); }
+  .toolbar { height: auto; min-height: 44px; flex-wrap: wrap; justify-content: flex-start; padding: 4px 16px; }
+  button, select { font-size: 13px; min-height: 32px; }
+  body { height: 100vh; }
+</style>
+<link rel="stylesheet" href="/ui.css">
+<style>
+  :root { --panel: var(--surface); --panel-border: var(--border); --text-muted: var(--text-2); --primary-hover: var(--primary);
+          --card: var(--surface); --node-bg: var(--surface); --node-border: var(--border); --node-selected: var(--primary); --grid-dot: var(--border);
+          --cyan: #0891b2; --purple: #7c3aed; }
+  button.primary { color: var(--primary-text); }
+  button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
+  button.danger:disabled { opacity: .45; }
 </style>
 </head>
 <body>
+<script src="/ui.js"></script>
+<script>Pattom.topbar("pipeline");</script>
+<template id="inspectorHelp"><div style="color:var(--text-muted);line-height:1.5">
+        <b style="color:var(--text)">How to use this page</b>
+        <ol style="padding-left:18px;margin:6px 0">
+          <li>Do <a href="/calibrate">1 Calibrate camera</a> and <a href="/signals">2 Signal timings</a> first (top bar).</li>
+          <li>Each box is one step. Click a box to see its settings here.</li>
+          <li>Press <b>Run</b> to run every step in order, or select a box and press <b>Run up to selected</b>.</li>
+          <li>Badges: <b>CACHED</b> = reused an earlier result. <b>LOCKED</b> = waiting for an approval or a missing decision. <b>SKIPPED</b> = not tried because an earlier step did not finish. Hover a box, or click it, to see the exact reason.</li>
+        </ol></div></template>
 
-<header>
-  <div class="brand">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/></svg>
-    Traffic Vision
-    <span class="brand-badge">Pattom Node Pipeline</span>
-  </div>
-
+<div class="toolbar">
   <div class="btn-group">
-    <button id="runBtn" class="primary" title="Run entire pipeline">
+    <button id="runBtn" class="primary" title="Run every step of the pipeline, in order">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
       Run
     </button>
-    <button id="runSelectedBtn" title="Run up to selected node">Run Selected</button>
+    <button id="runSelectedBtn" title="Run only the steps up to the node you selected">Run up to selected</button>
     <button id="stopBtn" class="danger" disabled title="Cancel running execution">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
       Stop
@@ -600,21 +639,27 @@
   </div>
 
   <div class="btn-group">
-    <button id="tidyBtn" title="Tidy & auto-align nodes">Tidy Layout</button>
+    <button id="tidyBtn" title="Tidy and auto-align nodes">Tidy up</button>
     <button id="undoBtn" title="Undo change">Undo</button>
     <button id="redoBtn" title="Redo change">Redo</button>
-    <button id="presetBtn" title="Load Pattom Demo Pipeline">Load Demo Preset</button>
-    <button onclick="window.open('/signals', '_blank')" title="Play the video and press a key at each signal change to build configs/signal_log.csv">Signal Timings</button>
-    <button onclick="window.open('/calibrate', '_blank')" title="Click points on a video frame to set ground distances, counting lines, approach areas and road widths">Calibrate</button>
+    <button id="presetBtn" title="Replace the canvas with the Pattom example pipeline">Load example pipeline</button>
   </div>
 
   <div class="btn-group">
-    <button id="expBtn" title="Export graph JSON">Export</button>
-    <button id="impBtn" title="Import graph JSON">Import</button>
+    <button id="expBtn" title="Save the pipeline layout as a JSON file">Export</button>
+    <button id="impBtn" title="Load a pipeline layout from a JSON file">Import</button>
     <button id="zoomResetBtn">100%</button>
-    <button id="zoomFitBtn">Fit View</button>
+    <button id="zoomFitBtn">Fit to window</button>
   </div>
-</header>
+</div>
+
+<div id="progressBar" role="status" aria-live="off" hidden>
+  <div class="pg-head"><span id="pgTitle"></span><span id="pgTimes"></span></div>
+  <div class="pg-bar" title="Steps finished"><div class="pg-fill" id="pgOverall"></div></div>
+  <div class="pg-detail" id="pgDetail"></div>
+  <div class="pg-bar sm" title="Current step"><div class="pg-fill step" id="pgStep"></div></div>
+  <div class="pg-chips" id="pgChips"></div>
+</div>
 
 <div id="workspace">
   <!-- Left Palette -->
@@ -649,7 +694,8 @@
       <button id="deleteNodeBtn" class="node-btn danger" style="display:none;">Delete</button>
     </div>
     <div class="inspector-body" id="inspectorBody">
-      <em style="color:var(--text-muted);">Select a node on the canvas to configure parameters and check approval gates.</em>
+      <div id="inspectorHelpInit"></div>
+      <script>document.getElementById("inspectorHelpInit").innerHTML = document.getElementById("inspectorHelp").innerHTML;</script>
     </div>
   </div>
 </div>
@@ -897,7 +943,9 @@ function render() {
     ftr.className = "node-footer";
     const elTime = executionState.elapsed[id];
     const timeText = typeof elTime === "number" ? `${elTime.toFixed(2)}s` : "";
-    ftr.innerHTML = `<span>${timeText}</span>`;
+    const why = whyNot(id);
+    ftr.innerHTML = `<span${why ? ' style="color:var(--warn);font-weight:600"' : ""}>${why ? why.short : timeText}</span>`;
+    if (why) { card.title = why.long; badge.title = why.long; ftr.title = why.long; }
 
     // Preview button
     const prevBtn = document.createElement("button");
@@ -1013,13 +1061,77 @@ svg.addEventListener("wheel", (ev) => {
   updateViewport();
 }, { passive: false });
 
+// Plain reasons for steps that did not run
+function whyNot(id) {
+  const status = executionState.status || {}, errs = executionState.errors || {};
+  const st = status[id];
+  if (!["locked", "skipped", "failed", "cancelled"].includes(st)) return null;
+  const err = errs[id] || "";
+  if (st === "locked") {
+    const why = err.replace(/^Approval gate \S+ locked:\s*/, "");
+    return { short: "needs approval", root: id, long: `LOCKED: this step is waiting for a decision that must be filled in and approved before it may run. ${why}`.trim() };
+  }
+  if (st === "skipped") {
+    let root = id, guard = 0;
+    for (;;) {
+      const m = /upstream node '([^']+)' did not complete/.exec(errs[root] || "");
+      if (!m || guard++ > 30) break;
+      root = m[1];
+    }
+    const label = ({ locked: "is locked", failed: "failed", cancelled: "was stopped" })[status[root]] || "did not finish";
+    return { short: `waits on ${root}`, root, long: `SKIPPED: this step was not tried because the step before it did not finish. The step that is actually blocking is "${root}", which ${label}. Fix that one and this one will run.` + (root !== id && errs[root] ? ` (${errs[root].replace(/^Approval gate \S+ locked:\s*/, "")})` : "") };
+  }
+  return { short: st, root: id, long: `${st.toUpperCase()}: ${err}` };
+}
+const _renderInspector = renderInspector;
+renderInspector = function () {
+  _renderInspector();
+  const w = selectedNodeId && whyNot(selectedNodeId);
+  if (w) document.getElementById("inspectorBody").insertAdjacentHTML("afterbegin",
+    `<div class="gate-card locked" style="margin-bottom:10px"><div class="gate-card-title"><span>Why this step did not run</span></div><div class="gate-card-desc">${w.long.replace(/</g, "&lt;")}</div></div>`);
+};
+
+// File pickers: list only the files that belong to the step (same folder, same name family), examples in their own group
+function toRel(path) {
+  const n = String(path || "").replace(/\\/g, "/");
+  const m = /(?:^|\/)((?:configs|calibration|data|raw-video|models|runs|sumo|sources)\/.*)$/.exec(n);
+  return m ? m[1] : n;
+}
+function fileFamily(key, field) {
+  const ref = toRel(field.default || field.placeholder || "");
+  const dir = ref.includes("/") ? ref.slice(0, ref.lastIndexOf("/") + 1) : "";
+  const stem = ref.slice(ref.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "").replace(/\.example$/, "");
+  const media = (field.filter || []).some((e) => /mp4|mov/i.test(e));
+  if (media) return { dirs: key === "video" ? ["raw-video/", "data/raw/", "data/cfr/"] : [dir], stem: null };
+  return { dirs: [dir], stem: stem || null };
+}
+function fillFilePicker(sel, files, fam, current, showAll) {
+  sel.innerHTML = "";
+  const first = document.createElement("option"); first.value = ""; first.textContent = showAll ? "All files: choose..." : "Choose a file..."; sel.appendChild(first);
+  const cur = toRel(current);
+  let list = files.filter((f) => !/(^|\/)backups?\//.test(f.path));
+  if (!showAll) list = list.filter((f) => fam.dirs.some((d) => f.path.startsWith(d) && !f.path.slice(d.length).includes("/")) && (!fam.stem || f.name.toLowerCase().includes(fam.stem.toLowerCase())));
+  const mine = list.filter((f) => !/\.example\./i.test(f.name)), ex = list.filter((f) => /\.example\./i.test(f.name));
+  const group = (label, items) => {
+    if (!items.length) return;
+    const g = document.createElement("optgroup"); g.label = label;
+    items.forEach((f) => { const o = document.createElement("option"); o.value = f.path; o.textContent = showAll ? f.path : f.name; g.appendChild(o); });
+    sel.appendChild(g);
+  };
+  group(showAll ? "Every file of this type" : "Files for this step", mine);
+  group("Templates (examples, not your settings)", ex);
+  if (cur && ![...sel.options].some((o) => o.value === cur)) { const o = document.createElement("option"); o.value = cur; o.textContent = "(current) " + cur.split("/").pop(); sel.insertBefore(o, first.nextSibling); }
+  if (cur) sel.value = cur;
+  if (!showAll) { const more = document.createElement("option"); more.value = "__all__"; more.textContent = "Show every file..."; sel.appendChild(more); }
+}
+
 // Inspector Rendering
 function renderInspector() {
   const panel = document.getElementById("inspectorBody");
   const delBtn = document.getElementById("deleteNodeBtn");
   if (!selectedNodeId || !graph.nodes[selectedNodeId]) {
     delBtn.style.display = "none";
-    panel.innerHTML = `<em style="color:var(--text-muted);">Select a node on the canvas to configure parameters and check approval gates.</em>`;
+    panel.innerHTML = document.getElementById("inspectorHelp").innerHTML;
     return;
   }
   delBtn.style.display = "inline-flex";
@@ -1121,19 +1233,15 @@ function renderInspector() {
       inp.onchange = () => onParamChange(key, inp.value);
 
       const sel = document.createElement("select");
-      sel.style.width = "75px";
-      sel.innerHTML = `<option value="">Browse...</option>`;
-      // Fetch files matching filter
+      sel.style.width = "130px";
+      sel.title = "Pick a file for this step. Choose \"Show every file...\" for anything else, or type a path on the left.";
       const extStr = (field.filter || []).join(",");
-      fetch(`/files?ext=${extStr}`).then(r => r.json()).then(files => {
-        files.forEach(f => {
-          const opt = document.createElement("option");
-          opt.value = f.path;
-          opt.textContent = f.name;
-          sel.appendChild(opt);
-        });
-      });
+      const fam = fileFamily(key, field);
+      let allFiles = [];
+      fillFilePicker(sel, [], fam, curVal, false);
+      fetch(`/files?ext=${extStr}`).then(r => r.json()).then(files => { allFiles = files; fillFilePicker(sel, files, fam, inp.value, false); });
       sel.onchange = () => {
+        if (sel.value === "__all__") { fillFilePicker(sel, allFiles, fam, inp.value, true); return; }
         if (sel.value) {
           inp.value = sel.value;
           onParamChange(key, sel.value);
@@ -1330,6 +1438,16 @@ function openPreviewModal(nodeId) {
         .then(r => r.json()).then(d => appendLog(d.error ? "SUMO: " + d.error : `SUMO-GUI opened for ${d.folder}`, "sys"));
       b.classList.add("dl-bar");
       document.querySelector("#modal .modal-box").appendChild(b);
+    }
+
+    // Results sheet: the PDF is shown in the pane (the Download button above saves it)
+    if (data.type === "results_report" && data.pdf_url) {
+      const frame = document.createElement("iframe");
+      frame.src = data.pdf_url + "#view=FitH";
+      frame.title = "Results sheet (PDF)";
+      frame.style.cssText = "flex:1; width:100%; min-height:70vh; border:0; background:#fff;";
+      body.appendChild(frame);
+      return;
     }
 
     // Comparison: the redesign at a glance (signal plans and simulated effects)
@@ -1959,10 +2077,12 @@ function initEventSource() {
       } else if (msg.type === "status") {
         const d = msg.data;
         executionState.status[d.node] = d.status;
+        if (d.status === "running" && !prog.nodeStart[d.node]) prog.nodeStart[d.node] = Date.now();
         if (d.elapsed != null) executionState.elapsed[d.node] = d.elapsed;
         if (d.error) executionState.errors[d.node] = d.error;
         render();
       } else if (msg.type === "log") {
+        progLog(msg.data);
         appendLog(msg.data.line, msg.data.node);
       } else if (msg.type === "done") {
         updateRunState(msg.data.state);
@@ -1982,6 +2102,61 @@ function initEventSource() {
     setTimeout(initEventSource, 3000);
   };
 }
+
+// Progress bar: which step is running, how many are done, and a frame counter where the step prints one
+const prog = { start: null, nodeStart: {}, frames: {}, was: "idle" };
+const fmtT = (sec) => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s2).padStart(2, "0"); };
+function progLog(d) {
+  const m = /frame (\d+)\/(\d+)/.exec(d.line || "");
+  if (!m) return;
+  const now = Date.now(), f = prog.frames[d.node] || (prog.frames[d.node] = { n0: +m[1], t0: now });
+  f.n = +m[1]; f.total = +m[2]; f.t = now;
+}
+function progTick() {
+  const bar = document.getElementById("progressBar"), st = executionState, order = st.order || [];
+  const state = st.state;
+  if (!order.length && (state === "running" || Object.values(st.status || {}).some((v) => v && v !== "queued"))) {
+    fetch("/status").then((r) => r.json()).then((s) => { if (s.order && s.order.length) { executionState.order = s.order; Object.assign(executionState.status, s.status || {}); } }).catch(() => {});
+  }
+  if (state === "running" && prog.was !== "running") { prog.start = Date.now(); prog.nodeStart = {}; prog.frames = {}; }
+  prog.was = state;
+  const status = st.status || {};
+  if (!order.length || (state === "idle" && !order.some((id) => status[id] && status[id] !== "queued"))) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const label = (id) => { const n = graph.nodes[id], t = n && nodeTypes[n.type]; return t ? t.label : id; };
+  const finished = order.filter((id) => ["completed", "cached", "skipped", "failed", "cancelled", "locked"].includes(status[id])).length;
+  const run = order.find((id) => status[id] === "running");
+  const failed = order.find((id) => status[id] === "failed");
+  const now = Date.now();
+  if (run && !prog.nodeStart[run]) prog.nodeStart[run] = now;
+  const idx = run ? order.indexOf(run) + 1 : finished;
+  document.getElementById("pgTitle").textContent =
+    state === "running" ? `Step ${idx} of ${order.length}: ${run ? label(run) : "starting"}` :
+    order.find((id) => status[id] === "locked") ? `Stopped: ${label(order.find((id) => status[id] === "locked"))} is locked, it needs an approval (${order.filter((id) => ["completed", "cached"].includes(status[id])).length} of ${order.length} steps ran). Select that box to see why.` :
+    failed ? `Stopped: ${label(failed)} failed (${finished} of ${order.length} steps reached)` :
+    `${state === "done" || finished === order.length ? "Finished" : "Run ended"}: ${finished} of ${order.length} steps`;
+  const whole = prog.start ? fmtT((now - prog.start) / 1000) : "";
+  const stepT = run && prog.nodeStart[run] ? fmtT((now - prog.nodeStart[run]) / 1000) : "";
+  document.getElementById("pgTimes").textContent = state === "running" ? `this step ${stepT} · whole run ${whole}` : (whole ? `whole run ${whole}` : "");
+  const ov = document.getElementById("pgOverall");
+  ov.style.width = (100 * finished / order.length) + "%"; ov.classList.toggle("bad", !!failed);
+  const f = run && prog.frames[run];
+  const stepEl = document.getElementById("pgStep");
+  let detail = "";
+  if (state !== "running") { stepEl.className = "pg-fill step"; stepEl.style.width = "0"; }
+  else if (f && f.total) {
+    const frac = Math.min(1, f.n / f.total), dt = (f.t - f.t0) / 1000, rate = dt > 5 && f.n > f.n0 ? (f.n - f.n0) / dt : 0;
+    stepEl.className = "pg-fill step"; stepEl.style.width = (100 * frac) + "%";
+    detail = `${label(run)}: frame ${f.n.toLocaleString()} of ${f.total.toLocaleString()} (${(100 * frac).toFixed(1)}%)` + (rate ? ` · about ${fmtT((f.total - f.n) / rate)} left for this step (${rate.toFixed(1)} frames/s)` : " · estimating the speed...") +
+      ". Later steps are not estimated.";
+  } else {
+    stepEl.className = "pg-fill step indeterminate";
+    detail = run ? `${label(run)}: running, no frame counter for this step, so only the time spent is shown. Check the Execution Logs tab below.` : "";
+  }
+  document.getElementById("pgDetail").textContent = detail;
+  document.getElementById("pgChips").innerHTML = order.map((id) => `<span class="chip ${status[id] || ""}" title="${id}: ${status[id] || "queued"}">${id}</span>`).join("");
+}
+setInterval(progTick, 1000);
 
 // Live view: while detection runs, show the frame it is working on, with its boxes
 let liveHidden = false, liveTimer = null;
