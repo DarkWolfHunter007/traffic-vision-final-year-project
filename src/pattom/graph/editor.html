@@ -1284,6 +1284,14 @@ function renderInspector() {
         .then(r => r.json()).then(res => { if (res.error) alert(res.error); });
       btns.append(chooseBtn, folderBtn);
       grp.append(lbl, row, cap, btns);
+    } else if (field.type === "select") {
+      const sel = document.createElement("select");
+      sel.style.width = "100%";
+      (field.options || []).forEach(([value, text]) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); });
+      sel.value = curVal || field.default || "";
+      sel.onchange = () => { onParamChange(key, sel.value); renderInspector(); };
+      grp.append(lbl, sel);
+      if (field.description) { const d = document.createElement("div"); d.style.cssText = "font-size:11px; color:var(--text-muted); margin-top:3px;"; d.textContent = field.description; grp.appendChild(d); }
     } else if (field.type === "number") {
       const inp = document.createElement("input");
       inp.type = "number";
