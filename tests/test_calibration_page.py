@@ -176,3 +176,12 @@ def test_width_toggle_and_remove(files):
     data2 = yaml.safe_load((files / "configs/indicators.yaml").read_text(encoding="utf-8"))
     assert "north" not in data2["approaches"]
 
+
+
+def test_sensitivity_is_repeatable_and_grows_far_from_the_points():
+    near, far = [250, 300], [5000, 300]
+    a = calib.sensitivity(mapping(), [near, far])
+    b = calib.sensitivity(mapping(), [near, far])
+    assert a == b                                    # fixed seed
+    s_near, s_far = (x["spread_m"] for x in a["samples"])
+    assert s_near is not None and s_far is not None and s_far > s_near

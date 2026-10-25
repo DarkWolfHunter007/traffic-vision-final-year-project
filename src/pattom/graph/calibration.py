@@ -14,6 +14,8 @@ configs/indicators.yaml (approach widths only).
 from __future__ import annotations
 
 import re
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,7 @@ GROUND_FILE = CALIBRATION / "ground.yaml"
 LINES_FILE = CONFIGS / "lines.yaml"
 DEFINITIONS_FILE = CONFIGS / "definitions.yaml"
 INDICATORS_FILE = CONFIGS / "indicators.yaml"
+CALIBRATION_FILES = (GROUND_FILE, LINES_FILE, DEFINITIONS_FILE, INDICATORS_FILE)
 
 LINE_TYPES = ("stop_line", "arrival", "exit")
 DIRECTIONS = ("left", "right", "both")
@@ -141,10 +144,48 @@ def check_ground(spec: dict) -> dict:
     }
 
 
+def sensitivity(spec: dict, samples: list, jitter_px: float = 4.0, trials: int = 40) -> dict:
+    """How much the metres at some pixels change when every map point is nudged by a
+    few pixels (random, fixed seed so the answer is repeatable). Only a sensitivity
+    estimate: it is not the real error, and it does not replace the tape check."""
+    clean = clean_ground_spec(spec)
+    name = str(spec.get("name") or "all")
+    try:
+        base = fit_mapping(name, clean)
+    except ValueError as e:
+        raise CalibrationError(str(e)) from None
+    pts = np.array([_point(p, "sample") for p in samples], float).reshape(-1, 2)
+    if not len(pts):
+        raise CalibrationError("no places to test")
+    rng = np.random.default_rng(0)
+    runs = []
+    for _ in range(trials):
+        c = {**clean, "points": [dict(p) for p in clean["points"]]}
+        for p in c["points"]:
+            if p["role"] == "fit":
+                p["px"] = [p["px"][0] + float(rng.normal(0, jitter_px)), p["px"][1] + float(rng.normal(0, jitter_px))]
+        try:
+            runs.append(to_ground(fit_mapping(name, c).h(), pts))
+        except ValueError:
+            continue
+    if len(runs) < 5:
+        raise CalibrationError("the map is too unstable to test; add more spread-out points")
+    arr = np.stack(runs)
+    spread = np.sqrt(arr[:, :, 0].var(axis=0) + arr[:, :, 1].var(axis=0))
+    centre = to_ground(base.h(), pts)
+    out = []
+    for i in range(len(pts)):
+        ok = bool(np.isfinite(spread[i]) and np.all(np.isfinite(centre[i])))
+        out.append({"px": [round(float(pts[i][0]), 1), round(float(pts[i][1]), 1)],
+                    "m": [round(float(centre[i][0]), 2), round(float(centre[i][1]), 2)] if ok else None,
+                    "spread_m": round(float(spread[i]), 3) if ok else None})
+    return {"jitter_px": jitter_px, "trials": len(runs), "samples": out}
+
+
 def _inside(m, px: list[float], what: str) -> None:
     if not m.contains(px[0], px[1]):
         raise CalibrationError(f"{what} is outside the valid area of the ground mapping, so it has no metres. "
-                               "Make the valid area (step 1C) cover it and add a tape check there.")
+                               "On the Calibrate page, step 1 Distances, part 3: redraw the trusted area so it covers this spot, then press Save step 1.")
 
 
 def _saved_mapping():
@@ -152,7 +193,7 @@ def _saved_mapping():
     data = _read_yaml(GROUND_FILE)
     maps = data.get("mappings") or {}
     if not maps or maps == _example(GROUND_FILE).get("mappings"):
-        raise CalibrationError("Save the ground points first (step 1): metres come from them.")
+        raise CalibrationError("Save the ground points first (step 1 Distances): metres come from them.")
     name, spec = next(iter(maps.items()))
     try:
         return fit_mapping(name, spec)
@@ -350,13 +391,45 @@ def remove_width(approach: str) -> dict:
     return {"saved": True, "approach": approach, "removed": True}
 
 
+def clear_all() -> dict:
+    """Danger zone: reset every calibration file the page writes to its example
+    template (or an empty file when there is none). Each file is first copied to
+    calibration/backups/<timestamp>/ so a mis-click can be undone by copying back."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = CALIBRATION / "backups" / stamp
+    backed_up = []
+    for f in CALIBRATION_FILES:
+        if f.is_file():
+            backup.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, backup / f.name)
+            backed_up.append(f.name)
+    for f in CALIBRATION_FILES:
+        example = f.with_name(f.name.replace(".yaml", ".example.yaml"))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        if example.is_file():
+            f.write_bytes(example.read_bytes())
+        else:
+            f.write_text("# Cleared from the Calibrate page.\n", encoding="utf-8")
+    return {"cleared": True, "backup": backup.relative_to(REPO_ROOT).as_posix() if backed_up else None,
+            "backed_up": backed_up}
+
+
+def _playable(path: Path) -> bool:
+    """False for a file OpenCV cannot open, for example a half-written or cancelled copy."""
+    cap = cv2.VideoCapture(str(path))
+    try:
+        return cap.isOpened()
+    finally:
+        cap.release()
+
+
 def state() -> dict:
     """What is already saved. Values still equal to the example template are
     placeholders and are not offered as saved work."""
     videos = []
     for folder in (REPO_ROOT / "data" / "cfr", REPO_ROOT / "data" / "undistorted"):
         if folder.is_dir():
-            videos += sorted(p.relative_to(REPO_ROOT).as_posix() for p in folder.glob("*.mp4"))
+            videos += sorted(p.relative_to(REPO_ROOT).as_posix() for p in folder.glob("*.mp4") if _playable(p))
     ground = _read_yaml(GROUND_FILE)
     if ground.get("mappings") == _example(GROUND_FILE).get("mappings"):
         ground = {}
