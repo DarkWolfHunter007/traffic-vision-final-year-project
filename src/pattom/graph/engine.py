@@ -475,6 +475,23 @@ def run_graph(
                 _emit_status(node_id, "cached", 0.0)
                 continue
 
+        # No cache entry, but the result may already be on disk (the saved entry was replaced by a run on another video):
+        # take it only when its run record matches this video, model and settings exactly.
+        if not force and node_type.name == "detect":
+            from pattom.reuse import adopt_detections
+
+            adopted, note = adopt_detections(inputs, params, file_sha)
+            if adopted:
+                write_cache(node_id, cache_key, adopted)
+                result.outputs[node_id] = adopted
+                _emit_log(node_id, f"  • reused existing file: {note}")
+                for port_name, val in adopted.items():
+                    _emit_log(node_id, f"  • output {port_name}: {_describe_file(val)}")
+                _emit_status(node_id, "cached", 0.0)
+                continue
+            if note:
+                _emit_log(node_id, f"  • {note}; detecting again")
+
         # Execute node
         _emit_log(node_id, "  • no reusable result" + (" (forced re-run)" if force else "") + ": running the stage")
         _emit_status(node_id, "running")
