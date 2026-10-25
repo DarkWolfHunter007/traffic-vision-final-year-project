@@ -705,7 +705,7 @@
 <div id="livePanel" style="display:none; position:fixed; right:16px; bottom:230px; width:520px; z-index:40; background:var(--panel-bg, #111827); border:1px solid var(--panel-border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.4);">
   <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; font-size:12px; border-bottom:1px solid var(--panel-border);">
     <span><b>Live view</b> <span id="liveInfo" style="color:var(--text-muted);"></span></span>
-    <button id="liveClose" class="node-btn" title="Hide until the next run">Hide</button>
+    <button id="liveClose" class="node-btn" title="Hide the live view. Bring it back from the detect box (Show live view)">Hide</button>
   </div>
   <img id="liveImg" alt="" style="display:block; width:100%; min-height:120px; background:#000;">
 </div>
@@ -1333,6 +1333,17 @@ function renderInspector() {
   prevBtn.textContent = "Open Result Preview";
   prevBtn.onclick = () => openPreviewModal(id);
   panel.appendChild(prevBtn);
+  if (n.type === "detect") {
+    const lb = document.createElement("button");
+    lb.style.marginTop = "6px";
+    const note = document.createElement("div");
+    note.style.cssText = "font-size:11px; color:var(--text-muted); margin-top:4px;";
+    note.textContent = "The live picture appears at the bottom right while detection is running. The choice is remembered in this browser.";
+    const refresh = () => { lb.textContent = liveOff() ? "Show live view" : "Hide live view"; };
+    lb.onclick = () => { setLiveOff(!liveOff()); refresh(); };
+    refresh();
+    panel.append(lb, note);
+  }
   if (n.type === "congestion" || n.type === "indicators") {
     const sb = document.createElement("button");
     sb.className = "primary"; sb.style.marginTop = "6px";
@@ -2257,12 +2268,14 @@ setInterval(progTick, 1000);
 
 // Live view: while detection runs, show the frame it is working on, with its boxes
 let liveHidden = false, liveTimer = null;
-document.getElementById("liveClose").onclick = () => { liveHidden = true; document.getElementById("livePanel").style.display = "none"; };
+const liveOff = () => { try { return localStorage.getItem("pattom.liveOff") === "1"; } catch (e) { return false; } };
+const setLiveOff = (v) => { try { localStorage.setItem("pattom.liveOff", v ? "1" : "0"); } catch (e) {} liveHidden = false; if (v) document.getElementById("livePanel").style.display = "none"; };
+document.getElementById("liveClose").onclick = () => { setLiveOff(true); };
 function liveTick() {
   const running = Object.entries(executionState.status || {}).some(([id, st]) => st === "running" && graph.nodes[id] && graph.nodes[id].type === "detect");
   const panel = document.getElementById("livePanel");
   if (!running) { if (executionState.state !== "running") liveHidden = false; panel.style.display = "none"; return; }
-  if (liveHidden) return;
+  if (liveHidden || liveOff()) { panel.style.display = "none"; return; }
   fetch("/live?t=" + Date.now()).then(r => {
     if (!r.ok) throw new Error("none");
     const age = r.headers.get("X-Age-S");
