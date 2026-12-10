@@ -3,29 +3,39 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "traffic-vision"
+name = "pattom"
 version = "0.1.0"
-description = "Traceable offline traffic-video ingestion foundation"
+description = "Pattom signal-timing study: video to traffic parameters, emissions, MCE and SUMO"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "av>=14.0",
-    "fastapi>=0.115",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
     "PyYAML>=6.0",
-    "uvicorn>=0.30",
+    "reportlab>=5.1.0",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+# YOLO detection. Pulls in PyTorch; see README for the GPU build on Windows.
+detect = [
+    "ultralytics>=8.4.177",  # uses predict(quantize=...)
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.27",
     "pytest>=8.0",
 ]
 
 [project.scripts]
-traffic-vision = "backend.cli:main"
+pattom = "pattom.cli:main"
+
+[tool.uv]
+# Keep uv's download cache inside the repository.
+cache-dir = ".uv-cache"
 
 [tool.hatch.build.targets.wheel]
-packages = ["backend"]
+packages = ["src/pattom"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

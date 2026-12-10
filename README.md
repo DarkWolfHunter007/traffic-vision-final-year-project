@@ -1,162 +1,131 @@
-# Traffic Vision
+# Pattom signal-timing study
 
-YOLO-based vehicle detection, tracking, and traffic-data extraction from recorded CCTV traffic footage.
+Final-year Civil Engineering project, Group 4: *Optimization of Traffic Management Strategies for Vehicular Emission
+Reduction at Urban Intersections*, Pattom intersection, Thiruvananthapuram.
 
-Traffic Vision is an offline computer-vision subsystem for a final-year Civil Engineering study of Pattom Intersection, Thiruvananthapuram, Kerala. It produces traceable vehicle-level data for later traffic/emission analysis.
-
-## Scope
-
-Included:
-- video ingestion and preprocessing
-- YOLO detection and configurable vehicle-class mapping
-- ByteTrack tracking
-- trajectories and visualization
-- ROI, entry/exit zones, and counting lines
-- movement-aware traffic counting
-- camera calibration
-- speed estimation
-- stopped/queue detection
-- manual review and bounding-box correction
-- active-learning dataset preparation
-- model evaluation
-- CSV/JSON/SQLite export and research dashboard
-
-Excluded:
-- final congestion-index methodology
-- emission/pollutant calculations
-- MCE
-- intersection redesign generation
-- SUMO simulation
-
-## Prompt architecture
-
-All implementation prompts live in `prompts/`.
+The study asks whether re-optimised or dynamic signal timing at Pattom can reduce delay, stops and estimated emissions.
+From one fixed-camera video the pipeline produces counts, signal timing, queue, stopped delay, V/C, a congestion index and an
+idle CO2 estimate per approach, then compares the existing signal plan with one selected alternative in SUMO.
 
 ```text
-prompts/
-├── master_prompt.md
-├── review_checklist.md
-├── phase_01_video_input_and_playback.md
-├── phase_02_yolo_detection.md
-├── phase_03_bytetrack_integration.md
-├── phase_04_trajectories_and_visualization.md
-├── phase_05_roi_and_counting_lines.md
-├── phase_06_vehicle_counting.md
-├── phase_07_camera_calibration.md
-├── phase_08_speed_estimation.md
-├── phase_09_queue_detection.md
-├── phase_10_manual_review.md
-├── phase_11_active_learning_dataset.md
-├── phase_12_model_evaluation.md
-└── phase_13_export_and_dashboard.md
+raw video -> preparation (CFR, lens correction) -> YOLO detection -> tracking -> review
+  -> ground map (pixels to metres) -> counts, signal phases, queue, stopped delay, V/C
+  -> congestion index + emission estimate -> problems -> alternatives -> MCE -> SUMO -> comparison
+  -> results sheet (PDF)
 ```
 
-The master prompt is reference-only. Its first implementation rule is:
+Where the project stands, the timeline and what is left are in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+What changed and when is in [`CHANGELOG.md`](CHANGELOG.md).
 
-> Implement nothing except the phase you are given.
+## Rules the code follows
 
-Phase prompts are sequential, independently executable, and explicitly bounded. Each phase must document what it changed and create a `HANDOFF.md` for the next phase.
+- No invented numbers. Constants (saturation flow, PCU, emission factors) come only from `sources/register.yaml`. A missing value raises `SourceGap`.
+- Open decisions are never defaulted. The step stops ("LOCKED") until the value is filled in the config and approved.
+- Originals in `data/raw/` and `raw-video/` are never written to. Every output has a `.run.json` with source SHA-256, settings and code revision.
+- Metres are never read from raw pixels, only through a ground map that has a check error.
+- YOLO only detects. It does not calculate volume, delay, V/C, index or emissions.
 
-Independent review is performed separately by Pro subagents. The implementation model runs its own tests and reports raw output but does not declare acceptance.
+Details: `docs/project/AI_RULES.md`.
 
-## Canonical data contract
+## Quick start
 
-The source of truth for field names and provenance is:
-
-- `backend/database/schema.sql`
-- `docs/data_dictionary.md`
-
-Key rules:
-- every derived/result table carries `run_id`
-- every source video has a SHA-256
-- every processing run records model version and configuration hash
-- `timestamp_s` is authoritative for elapsed time
-- `frame_number / FPS` is not an authoritative timestamp for VFR footage
-- `queue_length_m` is the canonical queue-length field
-- `corrected_class` and `corrected_bbox_json` are the canonical correction fields
-- bottom-centre is the default physical ground point
-- calibration requires held-out validation points
-- dataset splits are by source video/segment, never adjacent frames
-
-## Phase ownership
-
-| Phase | Responsibility |
-|---|---|
-| 01 | Video input, timestamps, preprocessing/scaffolding, config, DB bootstrap, logging |
-| 02 | YOLO detection, tiling/merge, class mapping |
-| 03 | Direct ByteTrack integration and tracking quality |
-| 04 | Trajectories, ground points, visualization |
-| 05 | ROI, entry/exit zones, counting-line configuration |
-| 06 | Counting, movement derivation, 15-minute bins, ground-truth counting set |
-| 07 | Homography calibration and diagnostics |
-| 08 | Speed estimation |
-| 09 | Stopped/queue detection |
-| 10 | Manual review and bounding-box correction |
-| 11 | Training dataset/versioned split management |
-| 12 | Model training and evaluation |
-| 13 | Export and dashboard |
-
-## Development roadmap
+Needs Python 3.12, [uv](https://docs.astral.sh/uv/) and `ffmpeg` on PATH.
 
 ```text
-[ ] 01 Video input + foundational scaffolding
-[ ] 02 YOLO detection
-[ ] 03 ByteTrack
-[ ] 04 Trajectories + visualization
-[ ] 05 ROI + entry/exit zones + counting lines
-[ ] 06 Counting + movement + ground truth
-[ ] 07 Calibration
-[ ] 08 Speed
-[ ] 09 Queue/stopped vehicles
-[ ] 10 Manual review
-[ ] 11 Active-learning dataset
-[ ] 12 Model evaluation
-[ ] 13 Export + dashboard
-```
-
-## Current implementation: Phase 01 foundation
-
-The current implementation branch establishes only the Phase 01 foundation: canonical SQLite bootstrap, per-connection foreign-key enforcement, deterministic configuration hashing, source-file SHA-256 provenance, streaming decoder-PTS ingestion, and minimal health/UI wiring. It does not implement detection, tracking, geometry, counting, calibration, speed, queues, model training, or a dashboard.
-
-Use Python 3.12 with [uv](https://docs.astral.sh/uv/) from the repository root:
-
-```text
-uv sync --python 3.12 --group dev
+uv sync --python 3.12 --group dev --extra detect
 uv run pytest
-uv run traffic-vision bootstrap-db
-uv run uvicorn backend.app:app
+uv run pattom editor
 ```
 
-To ingest a supported recorded video after it has been explicitly placed in scope:
+The editor opens at `http://127.0.0.1:8765/`. It runs only on your own PC.
+
+**GPU on Windows.** PyPI's PyTorch for Windows is CPU-only. For an NVIDIA GPU replace it inside `.venv`, then run commands with `--no-sync`:
 
 ```text
-uv run traffic-vision ingest path/to/video.mp4 --wall-clock-start 2026-10-11T09:00:00+05:30
+uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu126
+uv run --no-sync python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-The ingest command stores only source metadata, a SHA-256 fingerprint, decoder PTS mapping, and run provenance. Complete the site/footage questionnaire before using any future analytics phase.
+Weights are never downloaded by the code. Put the `.pt` file in `models/` and name it in the detection config.
 
-## Repository structure
+## Using the editor
+
+The top bar has three pages, in the order to use them.
+
+1. **Calibrate camera** (four steps, each tagged saved or unsaved):
+   - *Distances:* click points on the road and type the tape distances. Point A is the start, B a second spot, and each other point needs its distance to A and to B. Add one test measurement that was not used for the map, then outline the trusted area (or use the whole picture). A checklist tells you when the map is ready; the reliability view colours the frame to show where the metres are weakest.
+   - *Count lines:* draw each counting line, say what it counts (arrival, stop line, exit) and check the direction arrow.
+   - *Queue areas:* outline the queue area and click the stop point for each road, and give its signal head.
+   - *Road widths:* measure each road width on the picture or type a tape width.
+   - Saved steps are locked until you press **Edit**. Unsaved edits are kept in the browser if you leave the page.
+2. **Signal timings:** play the video and press **G**, **A** or **R** the moment a signal head changes; **1 to 4** picks the head. Log at least two greens per head so a full cycle can be measured. Save writes `configs/signal_log.csv`.
+3. **Pipeline:** the node graph. **Run** runs every step in order; **Run up to selected** stops at the box you picked. A progress bar shows the step and time. Badges: CACHED (reused an earlier result), LOCKED (waiting for a decision or approval), SKIPPED (an earlier step did not finish). Hover a box or select it to see the exact reason. Each box's file dropdown lists only files for that step. The **Results sheet (PDF)** box makes a one-page report you can view in the editor and download.
+
+The pipeline can also be run from the command line:
 
 ```text
-traffic-vision/
-├── backend/
-│   ├── api/
-│   ├── services/
-│   ├── models/
-│   └── database/
-│       └── schema.sql
-├── frontend/
-├── cv/
-├── data/
-├── models/
-├── tests/
-├── configs/
-├── scripts/
-├── docs/
-│   └── data_dictionary.md
-├── prompts/
-├── requirements.txt
-└── README.md
+uv run pattom graph configs/graphs/pattom.example.yaml --validate-only
+uv run pattom graph my_pipeline.yaml
 ```
 
-The exact implementation structure may evolve, but the canonical schema/data dictionary and prompt contracts must remain stable unless deliberately versioned.
+## Configs and gates
+
+Active configs are copied from the `*.example.yaml` files and tuned per site; they are not committed.
+A value marked `null` in an example is an open decision. The matching step stays LOCKED until it is filled.
+
+| Gate | File | Needs |
+|---|---|---|
+| O6 | `configs/definitions.yaml` | stopped speed, speed window, maximum gap, approach zones with stop points in metres |
+| O3 | `configs/indicators.yaml` | PCU table (`table_3_1` or `table_III_1`), approach widths, signal head and queue space L per approach |
+| O4 | `configs/congestion.yaml` | indicators, weights (sum 1) and bands |
+| H, I, O13 | `configs/decision.yaml` | problem rules, head-to-phase groups, alternatives, scoring and MCE weights |
+| SUMO | `configs/sumo.yaml` | junction centre, approach ends and lanes, vehicle types, seeds, emission method |
+
+The signal log (`configs/signal_log.csv`) must hold a full cycle (two greens) for every signal head used.
+
+## What is built
+
+| Stage | Module | Status |
+|---|---|---|
+| Source register, labelled values, run metadata | `pattom.register`, `pattom.values`, `pattom.runmeta` | Done |
+| B Preparation | `pattom.prepare` | Done: VFR probe, constant-frame-rate copy (reuses a verified copy), lens calibration, undistortion |
+| C Detection | `pattom.detection` | Done: YOLO, optional far-arm tiles, explicit label mapping; UVH-26 config for auto-rickshaws |
+| D Tracking | `pattom.tracking` | Done: ByteTrack |
+| E Review | `pattom.review` | Done: flags doubtful tracks with pictures |
+| F Ground map, drift | `pattom.ground` | Done: homography, check error in metres, drift check |
+| F Counting | `pattom.counting` | Done: arrival, stop and exit lines, movements |
+| F Capacity and V/C | `pattom.capacity` | Done: IRC SP 41 section 7.6, PCU table must be named |
+| F Signal phases | `pattom.signals` | Done: cycles and green, amber, red from the log |
+| F Stopped delay, queue | `pattom.delay` | Done: needs the O6 definitions |
+| F Indicator table | `pattom.indicators` | Done |
+| G Emissions (idle CO2) | `pattom.emissions` | Done for idle CO2 from registered factors; moving-vehicle CO2 waits for a source |
+| G Congestion index | `pattom.congestion` | Done: versioned formula, bands, weight-sensitivity table |
+| H to M Problems, alternatives, pre-SUMO, MCE, SUMO, comparison | `pattom.graph.nodes` | Built as editor steps; need the decision and SUMO configs |
+| Results sheet | `pattom.report` | Done: one-page PDF from a run's files |
+
+The status of the real data, the decisions taken and what remains is in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
+## Command-line steps
+
+```text
+uv run pattom probe data/raw/IMG_1483.MOV
+uv run pattom cfr raw-video/clip.mov data/cfr/clip.mp4 --slot test
+uv run pattom detect data/cfr/clip.mp4 --slot test
+uv run pattom track runs/test/clip/detections.csv
+uv run pattom ground --tracks runs/test/clip/tracks.csv
+uv run pattom count runs/test/clip/tracks.csv --interval-s 900
+uv run pattom signals configs/signal_log.csv
+uv run pattom delay runs/test/clip/tracks.csv --signal-log configs/signal_log.csv
+uv run pattom indicators runs/test/clip --signal-log configs/signal_log.csv
+uv run pattom congestion runs/test/clip/approach_indicators.csv
+uv run pattom emissions runs/test/clip/vehicle_delay.csv
+```
+
+Outputs are in `runs/<slot>/<video>/` with a `.run.json` beside each. The lens calibration commands are `pattom calibrate-lens` and `pattom undistort`.
+
+## Folder layout
+
+`data/` (raw, cfr, undistorted; not in git), `raw-video/` (originals, not in git), `sources/` (register), `calibration/`,
+`configs/`, `labels/`, `models/`, `runs/<slot>/`, `outputs/`, `sumo/`, `docs/`, `src/pattom/`, `tests/`.
+`docs/project/` holds the PRD, architecture, plan, AI rules, task ledger, and the IRC SP 41 and emission source extracts.
+`docs/guides/` has the field data guide, the trial run checklist and the SUMO setup guide.

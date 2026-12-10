@@ -1,0 +1,16 @@
+# Copy to configs/detection_ensemble.yaml. Settings for the detect box when it is set to "two models":
+# model 1 is the detect box's own config, model 2 is its "second model config".
+# Every number here is an OPEN decision (O7). Nothing has a default: the run stays locked until they are set.
+# Choose them by comparing single model 1, single model 2 and the fusion with a manual count (pattom count-check).
+
+# How much each model is trusted. Fused confidence = sum(weight x confidence) / sum(weights), where a model that
+# did not see the box counts as confidence 0.
+model_weights: [null, null]     # [model 1, model 2]
+
+# Boxes from the two models that overlap at least this much (IoU, between 0 and 1) are treated as the same vehicle.
+fusion_iou: null
+
+# Classes that only one model can name. When that model says the class, the fused box takes it.
+# Example: only UVH-26 (model 2) has a three-wheeler class, so auto_rickshaw comes from model 2.
+class_authority:
+  auto_rickshaw: 2
