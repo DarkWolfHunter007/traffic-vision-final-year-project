@@ -37,3 +37,23 @@ device: null                         # null = let Ultralytics choose; "0" = firs
 tiles: []
 tile_imgsz: 1280
 merge_iou: 0.6
+
+# Sliced detection (SAHI: Akyon, Altinuc and Temizel, "Slicing Aided Hyper Inference and Fine-tuning for Small
+# Object Detection", ICIP 2022). The region is cut into overlapping slices and each slice is detected on its own
+# at `imgsz`, so a small far vehicle is seen about 3 times larger than in the full-frame pass (a 3840 px frame is
+# shrunk to 1280; a 1280 px slice is not). The full-frame pass still runs for near, large vehicles, and all boxes
+# are merged before tracking. Each slice is one more detector pass per processed frame, so 2 slices make detection
+# take about 3 times as long: run the long video overnight (ARCHITECTURE section 11).
+# Every value is PROPOSED; compare counts with and without slicing on the 10-minute clip before using it.
+# Draw the slices on a frame first (no GPU needed):
+#   uv run pattom detect-slices data/cfr/trial_10minV2.mp4 --config configs/detection_sahi.yaml
+# Leave the block out (or set slicing: null) to switch slicing off.
+# slicing:
+#   region: [400, 150, 2704, 750]  # Pattom: the far North and East arms, with their arrival and stop lines
+#   slice_px: [1280, 600]          # 2 slices across this region
+#   overlap: 0.2                   # neighbouring slices share 20 % (SAHI's default)
+#   imgsz: 1280                    # detector input size for a slice
+#   merge: nmm                     # nmm joins a vehicle cut by a slice edge into one box; nms keeps the best box only
+#   match_metric: ios              # ios (intersection over the smaller box) catches a cut box inside a whole one
+#   match_threshold: 0.5           # SAHI's default
+#   class_aware: true              # only boxes of the same label are merged (SAHI's default)

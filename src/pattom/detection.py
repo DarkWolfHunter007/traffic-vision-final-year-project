@@ -8,6 +8,11 @@ frame; counting, delay and everything else happen later from tracks.
   that is neither mapped nor listed as ignored stops the run.
 - Optional tiles (e.g. the far arm) are detected at full resolution and merged
   with the full-frame pass before tracking (ARCHITECTURE section 12).
+- Optional slicing (SAHI: Akyon, Altinuc and Temizel, "Slicing Aided Hyper
+  Inference and Fine-tuning for Small Object Detection", ICIP 2022): a region
+  is cut into overlapping slices, each detected on its own so small far
+  vehicles are seen larger; the full-frame pass still runs, and all boxes are
+  merged before tracking. Each slice is one more detector pass per frame.
 - Input must be a constant-frame-rate copy, so time_s = frame / fps.
 """
 
@@ -24,7 +29,7 @@ import cv2
 import numpy as np
 import yaml
 
-from pattom.boxes import nms
+from pattom.boxes import greedy_merge, nms
 from pattom.paths import MODELS, REPO_ROOT, RUNS
 from pattom.runmeta import RunMetadata, sha256_file
 
@@ -44,6 +49,7 @@ class DetectionConfig:
     device: str | None = None
     tiles: list[list[int]] = field(default_factory=list)
     tile_imgsz: int = 1280
+    slicing: dict[str, Any] | None = None
 
     @classmethod
     def load(cls, path: Path) -> "DetectionConfig":
@@ -58,7 +64,16 @@ class DetectionConfig:
         for t in cfg.tiles:
             if len(t) != 4 or not (t[0] < t[2] and t[1] < t[3]):
                 raise ValueError(f"tile must be [x1, y1, x2, y2] with x1<x2, y1<y2: {t}")
+        if cfg.slicing is not None:
+            check_slicing(cfg.slicing, path)
         return cfg
+
+    def slices(self) -> list[list[int]]:
+        """The slice boxes of the slicing region, or [] when slicing is off."""
+        if not self.slicing:
+            return []
+        s = self.slicing
+        return slice_boxes(s["region"], s["slice_px"], float(s["overlap"]))
 
     def weights_path(self) -> Path:
         p = Path(self.weights)
@@ -68,6 +83,46 @@ class DetectionConfig:
         if not p.exists():
             raise FileNotFoundError(f"{p} not found. Put the weights file in models/; nothing is downloaded.")
         return p
+
+
+SLICING_KEYS = ("region", "slice_px", "overlap", "imgsz", "merge", "match_metric", "match_threshold", "class_aware")
+
+
+def check_slicing(s: dict[str, Any], path: Path | str = "detection config") -> None:
+    """Every slicing setting must be written in the config; none has a default."""
+    missing = [k for k in SLICING_KEYS if s.get(k) is None]
+    if missing:
+        raise ValueError(f"{path}: slicing needs {', '.join(missing)}")
+    r, sz = s["region"], s["slice_px"]
+    if len(r) != 4 or not (0 <= r[0] < r[2] and 0 <= r[1] < r[3]):
+        raise ValueError(f"{path}: slicing region must be [x1, y1, x2, y2] with x1<x2, y1<y2: {r}")
+    if len(sz) != 2 or min(sz) <= 0:
+        raise ValueError(f"{path}: slicing slice_px must be [width, height] in pixels: {sz}")
+    if not 0 <= float(s["overlap"]) < 1:
+        raise ValueError(f"{path}: slicing overlap must be from 0 to below 1: {s['overlap']}")
+    if s["merge"] not in ("nms", "nmm"):
+        raise ValueError(f"{path}: slicing merge must be nms or nmm: {s['merge']!r}")
+    if s["match_metric"] not in ("iou", "ios"):
+        raise ValueError(f"{path}: slicing match_metric must be iou or ios: {s['match_metric']!r}")
+    if not 0 < float(s["match_threshold"]) < 1:
+        raise ValueError(f"{path}: slicing match_threshold must be between 0 and 1: {s['match_threshold']}")
+
+
+def slice_boxes(region: list[int], slice_px: list[int], overlap: float) -> list[list[int]]:
+    """Overlapping slices covering region, left to right and top to bottom.
+
+    Neighbouring slices share ``overlap`` of the slice size; the last slice in a row or column is moved back so
+    it ends at the region's edge (as SAHI does). A region smaller than a slice gives slices of the region's size.
+    """
+    x1, y1, x2, y2 = (int(v) for v in region)
+    w, h = min(int(slice_px[0]), x2 - x1), min(int(slice_px[1]), y2 - y1)
+    step_x, step_y = max(1, w - int(overlap * w)), max(1, h - int(overlap * h))
+
+    def starts(lo: int, hi: int, size: int, step: int) -> list[int]:
+        out = list(range(lo, hi - size, step)) + [hi - size]
+        return sorted(set(out))
+
+    return [[x, y, x + w, y + h] for y in starts(y1, y2, h, step_y) for x in starts(x1, x2, w, step_x)]
 
 
 class Detector(Protocol):
@@ -104,8 +159,13 @@ class UltralyticsDetector:
         ]
 
 
-def detect_frame(image: np.ndarray, cfg: DetectionConfig, detector: Detector) -> list[dict[str, Any]]:
-    """Full-frame pass plus tiles, merged by class-agnostic NMS."""
+def detect_frame(image: np.ndarray, cfg: DetectionConfig, detector: Detector,
+                 slices: list[list[int]] | None = None) -> list[dict[str, Any]]:
+    """Full-frame pass plus tiles and slices, merged before tracking.
+
+    With slicing, all boxes are merged with the slicing merge settings; with tiles only, by class-agnostic NMS.
+    ``slices`` may be passed in so the slice grid is computed once per run.
+    """
     boxes, scores, labels, passes = [], [], [], []
     for xyxy, conf, label in detector.predict(image, cfg.imgsz):
         boxes.append(np.asarray(xyxy, float)); scores.append(conf); labels.append(label); passes.append("full")
@@ -114,15 +174,38 @@ def detect_frame(image: np.ndarray, cfg: DetectionConfig, detector: Detector) ->
         for xyxy, conf, label in detector.predict(crop, cfg.tile_imgsz):
             boxes.append(np.asarray(xyxy, float) + [x1, y1, x1, y1])
             scores.append(conf); labels.append(label); passes.append(f"tile{i}")
+    sl = cfg.slices() if slices is None else slices
+    for i, (x1, y1, x2, y2) in enumerate(sl):
+        crop = image[y1:y2, x1:x2]
+        for xyxy, conf, label in detector.predict(crop, int(cfg.slicing["imgsz"])):
+            boxes.append(np.asarray(xyxy, float) + [x1, y1, x1, y1])
+            scores.append(conf); labels.append(label); passes.append(f"slice{i}")
     if not boxes:
         return []
     arr = np.vstack(boxes)
-    keep = nms(arr, np.array(scores), cfg.merge_iou) if cfg.tiles else range(len(boxes))
+    if sl:
+        s = cfg.slicing
+        kept = greedy_merge(arr, np.array(scores), labels, s["merge"], s["match_metric"], float(s["match_threshold"]),
+                            bool(s["class_aware"]))
+    elif cfg.tiles:
+        kept = [(i, arr[i]) for i in nms(arr, np.array(scores), cfg.merge_iou)]
+    else:
+        kept = [(i, arr[i]) for i in range(len(boxes))]
     return [
-        {"xyxy": arr[i], "confidence": scores[i], "raw_label": labels[i], "pass": passes[i]}
-        for i in keep
+        {"xyxy": box, "confidence": scores[i], "raw_label": labels[i], "pass": passes[i]}
+        for i, box in kept
         if scores[i] >= cfg.confidence_threshold
     ]
+
+
+def tiling_settings(cfg: DetectionConfig) -> dict[str, Any] | None:
+    """What the run record keeps about tiles and slices (None when both are off)."""
+    if not cfg.tiles and not cfg.slicing:
+        return None
+    out: dict[str, Any] = {"tiles": cfg.tiles, "tile_imgsz": cfg.tile_imgsz, "merge_iou": cfg.merge_iou}
+    if cfg.slicing:
+        out["slicing"] = {**{k: cfg.slicing[k] for k in SLICING_KEYS}, "slices": cfg.slices()}
+    return out
 
 
 def map_labels(dets: list[dict[str, Any]], cfg: DetectionConfig, ignored: Counter) -> list[dict[str, Any]]:
@@ -145,11 +228,15 @@ CLASS_COLOURS = {"car": (246, 130, 59), "two_wheeler": (129, 185, 16), "bus": (6
                  "auto_rickshaw": (11, 158, 245), "truck": (246, 92, 139)}
 
 
-def _write_live(path: Path, image, dets: list[dict], frame: int, total: int, fps: float) -> None:
-    """A downscaled copy of the current frame with its boxes, for the editor's live view.
-    Display only; never an input to any stage."""
+def _write_live(path: Path, image, dets: list[dict], frame: int, total: int, fps: float,
+                regions: list[list[int]] | None = None) -> None:
+    """A downscaled copy of the current frame with its boxes (and slice or tile outlines), for the editor's
+    live view. Display only; never an input to any stage."""
     scale = 1280 / image.shape[1] if image.shape[1] > 1280 else 1.0
     view = cv2.resize(image, None, fx=scale, fy=scale) if scale != 1.0 else image.copy()
+    for x1, y1, x2, y2 in regions or []:
+        cv2.rectangle(view, (int(x1 * scale), int(y1 * scale)), (int(x2 * scale) - 1, int(y2 * scale) - 1),
+                      (200, 200, 200), 1)
     for d in dets:
         x1, y1, x2, y2 = (int(float(v) * scale) for v in d["xyxy"])
         col = CLASS_COLOURS.get(d["class"], (212, 182, 6))
@@ -179,6 +266,34 @@ def _write_live(path: Path, image, dets: list[dict], frame: int, total: int, fps
         pass
 
 
+def draw_slices(video: Path, cfg: DetectionConfig, at_s: float, out: Path, lines_yaml: Path | None = None) -> Path:
+    """One frame with the tiles and slices drawn (and the counting lines, if given), to place the slicing region
+    before a long run. Needs no GPU. For checking only; the picture shows the road, so do not share it."""
+    cap = cv2.VideoCapture(str(video))
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, at_s * 1000)
+        ok, image = cap.read()
+    finally:
+        cap.release()
+    if not ok:
+        raise ValueError(f"could not read a frame at {at_s} s from {video}")
+    view = image.copy()
+    if lines_yaml is not None and Path(lines_yaml).is_file():
+        for ln in (yaml.safe_load(Path(lines_yaml).read_text(encoding="utf-8")) or {}).get("lines") or []:
+            (x1, y1), (x2, y2) = ln["endpoints_px"]
+            cv2.line(view, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 4)
+    boxes = [(f"tile{i}", t) for i, t in enumerate(cfg.tiles)] + [(f"slice{i}", t) for i, t in enumerate(cfg.slices())]
+    for name, (x1, y1, x2, y2) in boxes:
+        cv2.rectangle(view, (x1, y1), (x2 - 1, y2 - 1), (0, 255, 255), 3)
+        cv2.putText(view, name, (x1 + 8, y1 + 40), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 255, 255), 3, cv2.LINE_AA)
+    note = f"{1 + len(boxes)} detector passes per processed frame (1 full frame + {len(boxes)} tiles/slices)"
+    cv2.putText(view, note, (20, image.shape[0] - 30), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255, 255, 255), 4, cv2.LINE_AA)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(out), view, [cv2.IMWRITE_JPEG_QUALITY, 85]):
+        raise OSError(f"could not write {out}")
+    return out
+
+
 def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detector | None = None,
                   out_dir: Path | None = None, live: bool = False) -> Path:
     """Detect on a prepared (CFR) video. Writes detections.csv and run metadata.
@@ -202,6 +317,9 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
     live_path = out_dir / "live_preview.jpg"
     last_live = 0.0
     frame = n_processed = n_dets = 0
+    slices = cfg.slices()
+    outlines = [*cfg.tiles, *slices]
+    started = time.time()
     try:
         with open(out, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -211,10 +329,10 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
                 if not ok:
                     break
                 if frame % stride == 0:
-                    dets = map_labels(detect_frame(image, cfg, detector), cfg, ignored)
+                    dets = map_labels(detect_frame(image, cfg, detector, slices), cfg, ignored)
                     if live and time.time() - last_live > 0.7:
                         last_live = time.time()
-                        _write_live(live_path, image, dets, frame, total, fps)
+                        _write_live(live_path, image, dets, frame, total, fps, outlines)
                         pct = f" ({100 * frame / total:.0f}%)" if total else ""
                         print(f"detect: frame {frame}/{total}{pct}, {len(dets)} box(es), {n_dets} so far", flush=True)
                     for d in dets:
@@ -226,6 +344,7 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
                 frame += 1
     finally:
         cap.release()
+    elapsed = time.time() - started
     RunMetadata(
         slot=slot,
         stage="C.detection",
@@ -237,11 +356,12 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
         model_name=detector.name,
         model_version=detector.version,
         confidence_threshold=cfg.confidence_threshold,
-        tiling_settings={"tiles": cfg.tiles, "tile_imgsz": cfg.tile_imgsz, "merge_iou": cfg.merge_iou}
-        if cfg.tiles else None,
+        tiling_settings=tiling_settings(cfg),
         parameters={"process_fps": cfg.process_fps, "frame_stride": stride, "imgsz": cfg.imgsz,
                     "half": cfg.half, "class_map": cfg.class_map, "frames_read": frame,
                     "frames_processed": n_processed, "detections": n_dets,
-                    "ignored_label_counts": dict(ignored)},
+                    "ignored_label_counts": dict(ignored), "detector_passes_per_frame": 1 + len(outlines),
+                    "elapsed_s": round(elapsed, 1),
+                    "s_per_processed_frame": round(elapsed / n_processed, 4) if n_processed else None},
     ).write(out_dir / "detections.run.json")
     return out

@@ -35,7 +35,7 @@ import numpy as np
 import yaml
 
 from pattom.detection import (DETECTION_FIELDS, DetectionConfig, Detector, UltralyticsDetector, _write_live, detect_frame,
-                              map_labels)
+                              map_labels, tiling_settings)
 from pattom.paths import RUNS
 from pattom.runmeta import RunMetadata, sha256_file
 
@@ -186,7 +186,8 @@ def run_detection_ensemble(video: Path, slot: str, cfg1: DetectionConfig, cfg2: 
         model_name=f"ensemble({det1.name}+{det2.name})",
         model_version=f"{det1.version}+{det2.version}",
         confidence_threshold=cfg1.confidence_threshold,
-        tiling_settings=None,
+        tiling_settings={"models": [tiling_settings(cfg1), tiling_settings(cfg2)]}
+        if (cfg1.tiles or cfg1.slicing or cfg2.tiles or cfg2.slicing) else None,
         parameters={"process_fps": cfg1.process_fps, "frame_stride": stride, "imgsz": cfg1.imgsz, "frames_read": frame,
                     "frames_processed": n_processed, "detections": n_dets,
                     "ensemble": {"model_weights": settings.model_weights, "fusion_iou": settings.fusion_iou,
@@ -305,7 +306,8 @@ def run_detection_checked(video: Path, slot: str, cfg_primary: DetectionConfig, 
         model_name=f"{det_primary.name} (checked by {det_checker.name})",
         model_version=f"{det_primary.version}+{det_checker.version}",
         confidence_threshold=cfg_primary.confidence_threshold,
-        tiling_settings=None,
+        tiling_settings={"models": [tiling_settings(cfg_primary), tiling_settings(cfg_checker)]}
+        if (cfg_primary.tiles or cfg_primary.slicing or cfg_checker.tiles or cfg_checker.slicing) else None,
         parameters={"process_fps": cfg_primary.process_fps, "frame_stride": stride, "imgsz": cfg_primary.imgsz, "frames_read": frame,
                     "frames_processed": n_processed, "detections": n_dets, "class_map": cfg_primary.class_map,
                     "ignored_label_counts": dict(ignored[0]),

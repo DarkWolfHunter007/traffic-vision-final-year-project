@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from collections import Counter
 
+import cv2
 import numpy as np
 import pytest
 import yaml
@@ -60,6 +61,57 @@ def test_tile_boxes_are_offset_and_merged():
     assert list(dets[0]["xyxy"]) == [110, 20, 130, 40]
 
 
+SLICING = {"region": [100, 0, 200, 100], "slice_px": [100, 100], "overlap": 0.2, "imgsz": 640, "merge": "nmm",
+           "match_metric": "ios", "match_threshold": 0.5, "class_aware": True}
+
+
+def test_slices_overlap_and_end_at_the_region_edge():
+    # 100 px wide region, 40 px slices with 20 % overlap: steps of 32 px, the last slice moved back to end at 100
+    assert detection.slice_boxes([0, 0, 100, 50], [40, 50], 0.2) == [[0, 0, 40, 50], [32, 0, 72, 50], [60, 0, 100, 50]]
+    # a region smaller than a slice is one slice of the region's size
+    assert detection.slice_boxes([10, 10, 30, 30], [64, 64], 0.2) == [[10, 10, 30, 30]]
+    grid = detection.slice_boxes([0, 0, 3000, 1000], [1280, 720], 0.2)
+    assert len(grid) == 6 and grid[-1] == [1720, 280, 3000, 1000]
+
+
+def test_slice_boxes_are_offset_and_merged_with_the_full_frame():
+    img = np.zeros((100, 200, 3), np.uint8)
+
+    def predict(image):
+        if image.shape[1] == 200:  # full frame: the whole car, and a motorcycle beside it
+            return [(np.array([90, 20, 150, 60]), 0.5, "car"), (np.array([130, 30, 140, 45]), 0.6, "motorcycle")]
+        # the slice starts at x=100 and cuts the car; it sees the cut part more surely
+        return [(np.array([0, 20, 50, 60]), 0.8, "car")]
+
+    fake = FakeDetector(predict)
+    dets = detection.detect_frame(img, _cfg(slicing=SLICING), fake)
+    assert [c[:2] for c in fake.calls] == [(100, 200), (100, 100)]
+    by_label = {d["raw_label"]: d for d in dets}
+    assert len(dets) == 2  # the cut car joins the whole car; the motorcycle is another class and stays
+    assert by_label["car"]["pass"] == "slice0" and by_label["car"]["confidence"] == 0.8
+    assert list(by_label["car"]["xyxy"]) == [90, 20, 150, 60]
+    # plain NMS on the same boxes would keep only the cut part
+    nms_cfg = _cfg(slicing={**SLICING, "merge": "nms"})
+    car = next(d for d in detection.detect_frame(img, nms_cfg, FakeDetector(predict)) if d["raw_label"] == "car")
+    assert list(car["xyxy"]) == [100, 20, 150, 60]
+
+
+def test_slicing_settings_must_all_be_written(tmp_path):
+    p = tmp_path / "d.yaml"
+    base = {"weights": "models/x.pt", "class_map": {"car": "car"}, "confidence_threshold": 0.1, "process_fps": 10}
+    p.write_text(yaml.safe_dump({**base, "slicing": {k: v for k, v in SLICING.items() if k != "match_threshold"}}))
+    with pytest.raises(ValueError, match="slicing needs match_threshold"):
+        DetectionConfig.load(p)
+    p.write_text(yaml.safe_dump({**base, "slicing": {**SLICING, "merge": "wbf"}}))
+    with pytest.raises(ValueError, match="merge must be nms or nmm"):
+        DetectionConfig.load(p)
+    p.write_text(yaml.safe_dump({**base, "slicing": SLICING}))
+    cfg = DetectionConfig.load(p)
+    assert cfg.slices() == [[100, 0, 200, 100]]
+    assert detection.tiling_settings(cfg)["slicing"]["slices"] == [[100, 0, 200, 100]]
+    assert detection.tiling_settings(_cfg()) is None
+
+
 def test_weights_must_be_inside_models(tmp_path):
     with pytest.raises(ValueError, match="inside"):
         _cfg(weights=str(tmp_path / "x.pt")).weights_path()
@@ -88,6 +140,15 @@ def test_run_detection_writes_csv_and_metadata(tmp_path):
     meta = json.loads((tmp_path / "run" / "detections.run.json").read_text())
     assert meta["stage"] == "C.detection"
     assert meta["parameters"]["ignored_label_counts"] == {"person": 10}
+    assert meta["parameters"]["detector_passes_per_frame"] == 1 and meta["parameters"]["elapsed_s"] >= 0
+    assert meta["tiling_settings"] is None
+    # with slicing every processed frame is detected once whole and once per slice
+    fake = FakeDetector(lambda img: [])
+    slicing = {**SLICING, "region": [0, 0, 64, 48], "slice_px": [40, 48]}
+    detection.run_detection(video, "test", _cfg(slicing=slicing), detector=fake, out_dir=tmp_path / "run2")
+    meta = json.loads((tmp_path / "run2" / "detections.run.json").read_text())
+    assert meta["parameters"]["detector_passes_per_frame"] == 3 and len(fake.calls) == 30
+    assert meta["tiling_settings"]["slicing"]["slices"] == [[0, 0, 40, 48], [24, 0, 64, 48]]
 
 
 def test_live_preview_never_stops_detection(tmp_path, monkeypatch):
@@ -103,3 +164,17 @@ def test_live_preview_never_stops_detection(tmp_path, monkeypatch):
     image = np.zeros((72, 128, 3), dtype=np.uint8)
     detection._write_live(tmp_path / "live_preview.jpg", image, [], 1, 10, 30.0)  # must not raise
     assert not (tmp_path / "live_preview.tmp.jpg").exists()
+
+
+@needs_ffmpeg
+def test_slices_can_be_drawn_on_a_frame(tmp_path):
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)], check=True)
+    lines = tmp_path / "lines.yaml"
+    lines.write_text(yaml.safe_dump({"lines": [{"name": "N_stop", "endpoints_px": [[10, 10], [100, 20]]}]}))
+    slicing = {**SLICING, "region": [0, 0, 320, 90], "slice_px": [160, 90]}
+    out = detection.draw_slices(video, _cfg(slicing=slicing), 1.0, tmp_path / "s.jpg", lines)
+    assert cv2.imread(str(out)).shape == (180, 320, 3)
+    with pytest.raises(ValueError, match="could not read a frame"):
+        detection.draw_slices(video, _cfg(slicing=slicing), 99.0, tmp_path / "t.jpg")

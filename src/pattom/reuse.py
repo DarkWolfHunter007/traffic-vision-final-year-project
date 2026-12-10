@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
-from pattom.detection import DetectionConfig
+from pattom.detection import DetectionConfig, tiling_settings
 from pattom.paths import REPO_ROOT, RUNS
 from pattom.runmeta import sha256_file
 
@@ -47,6 +47,8 @@ def adopt_detections(inputs: dict, params: dict, sha: Callable[[Path], str] = sh
             (prm.get("half") == cfg.half, "the half-precision setting differs"),
             (prm.get("class_map") == cfg.class_map, "the class mapping differs"),
             ((meta.get("tiling_settings") or {}).get("tiles", []) == (cfg.tiles or []), "the tile settings differ"),
+            ((meta.get("tiling_settings") or {}).get("slicing") == (tiling_settings(cfg) or {}).get("slicing"),
+             "the slicing settings differ"),
         ]
         for ok, why in checks:
             if not ok:
