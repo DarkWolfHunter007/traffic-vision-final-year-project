@@ -8,8 +8,9 @@ prepared video. Each signal head is read in one of three ways, chosen in the rea
 - ``lamps``: the head faces the camera. Its red, amber and green lamps are read from the pixels.
   Value type: measured.
 - ``traffic``: the head cannot be seen. Its green is taken as the time its approach's vehicles
-  cross the stop line in a continuous stream. Amber is not visible this way, so "green" here
-  includes the amber. Value type: estimated.
+  cross a counting line in a continuous stream: the stop line, or a named line just inside the
+  junction where vehicles creep over the stop line during red. Amber is not visible this way, so
+  "green" here includes the amber. Value type: estimated.
 - ``sequence``: neither works. The green starts when another head's green ends and stops with a
   third head's green, with offsets measured from a hand log. Value type: derived.
 
@@ -301,10 +302,12 @@ def states_to_changes(states: list[str | None], fps: float, min_state_s: float) 
 # --- traffic ------------------------------------------------------------------------------------
 
 def traffic_greens(times: list[float], max_gap_s: float, min_vehicles: int, start_offset_s: float,
-                   end_offset_s: float, video_end_s: float, min_red_s: float = 0.0) -> list[tuple[float, str]]:
-    """Greens from stop-line crossing times: a stream of at least min_vehicles with gaps up to max_gap_s.
+                   end_offset_s: float, video_end_s: float, min_red_s: float = 0.0,
+                   min_green_s: float = 0.0) -> list[tuple[float, str]]:
+    """Greens from crossing times: a stream of at least min_vehicles with gaps up to max_gap_s.
 
     Two streams closer than min_red_s are one green with a lull in traffic, not a red between them.
+    After that, a stream shorter than min_green_s is a stray (a few vehicles slipping through), not a green.
     A stream that starts at the start of the video, or ends at its end, has no observed change there.
     """
     ts = sorted(times)
@@ -322,6 +325,7 @@ def traffic_greens(times: list[float], max_gap_s: float, min_vehicles: int, star
             kept[-1] += b
         else:
             kept.append(b)
+    kept = [b for b in kept if b[-1] - b[0] >= min_green_s]
     changes: list[tuple[float, str]] = []
     for b in kept:
         start, end = b[0] + start_offset_s, b[-1] + end_offset_s
@@ -371,7 +375,26 @@ def video_duration(video: Path) -> float:
 
 def read_crossings(path: Path) -> list[dict[str, str]]:
     with open(path, newline="", encoding="utf-8") as f:
-        return [r for r in csv.DictReader(f) if r.get("line_type") == "stop_line"]
+        return list(csv.DictReader(f))
+
+
+def traffic_times(rows: list[dict[str, str]], head: dict[str, Any], name: str = "") -> list[float]:
+    """Crossing times that stand for one head's discharge.
+
+    By default the approach's stop line. With `line`, that line only: vehicles that creep over
+    the stop line during red make the stop line a poor sign of green, while a line just inside
+    the junction is crossed only when the approach moves.
+    """
+    line = head.get("line")
+    if line:
+        if not any(r.get("line_name") == line for r in rows):
+            names = sorted({r.get("line_name", "") for r in rows})
+            raise ValueError(f"head {name}: line {line!r} has no crossings; lines in the file: {names}")
+        picked = [r for r in rows if r.get("line_name") == line]
+    else:
+        picked = [r for r in rows if r.get("line_type") == "stop_line" and r.get("approach") == head["approach"]]
+    moves = set(head.get("movements") or [])
+    return [float(r["time_s"]) for r in picked if not moves or r.get("movement") in moves]
 
 
 def read_signals(video: Path, crossings_csv: Path | None, cfg: ReaderConfig,
@@ -400,12 +423,12 @@ def read_signals(video: Path, crossings_csv: Path | None, cfg: ReaderConfig,
         rows = read_crossings(crossings_csv)
         for name, h in traffic_heads.items():
             moves = set(h.get("movements") or [])
-            times = [float(r["time_s"]) for r in rows if r["approach"] == h["approach"]
-                     and (not moves or r.get("movement") in moves)]
+            times = traffic_times(rows, h, name)
             log[name] = traffic_greens(times, float(h["max_gap_s"]), int(h["min_vehicles"]),
                                        float(h.get("start_offset_s") or 0), float(h.get("end_offset_s") or 0), video_end_s,
-                                       float(h.get("min_red_s") or 0))
-            notes[name] = {"source": "traffic", "approach": h["approach"], "crossings": len(times),
+                                       float(h.get("min_red_s") or 0), float(h.get("min_green_s") or 0))
+            notes[name] = {"source": "traffic", "approach": h["approach"], "line": h.get("line") or "stop line",
+                           "crossings": len(times),
                            "movements": sorted(moves) or "all", "note": "green includes amber; amber not seen"}
     pending = {n: h for n, h in cfg.heads.items() if h["source"] == "sequence"}
     while pending:

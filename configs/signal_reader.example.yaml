@@ -4,7 +4,7 @@
 #
 # Three ways to read a head:
 #   lamps    - the head faces the camera; its lit lamps are read from the pixels (measured)
-#   traffic  - its road's vehicles crossing the stop line in a stream mark the green (estimated; green includes amber)
+#   traffic  - its road's vehicles crossing a counting line in a stream mark the green (estimated; green includes amber)
 #   sequence - the green starts when one head's green ends and stops with another head's green (derived)
 #
 # Lamp boxes are pixels of the prepared video, [x1, y1, x2, y2], drawn tight around each lamp.
@@ -33,19 +33,27 @@ heads:
   E:
     source: traffic
     approach: east     # the approach name used in configs/lines.yaml
-    movements: []      # empty: every stop-line crossing; or e.g. [through, right] once movements are assigned
+    line: E_exit       # count this line, not the stop line: on the trial video East's vehicles creep over
+                       # E_stop during red and wait inside it, so E_stop crossings run on into West's green.
+                       # E_exit (just inside the junction) is crossed only while East moves. Leave out to
+                       # use the approach's stop line.
+    movements: []      # empty: every crossing; or e.g. [through, right] once movements are assigned
     max_gap_s: 6       # a longer gap between crossings ends the stream
     min_vehicles: 4    # a shorter stream is a stray crossing, not a green
     min_red_s: 30      # streams closer than this are one green with a lull; South's red lasts about 90 s (lamps)
+    min_green_s: 10    # a shorter stream is a few vehicles slipping through, not a green; East's greens on the
+                       # trial video last 21 to 34 s, and a 2 s burst of 4 vehicles at 460 s is a stray
     start_offset_s: 0  # added to the first crossing; set from a comparison with a hand log (signal-check)
     end_offset_s: 0    # added to the last crossing
   W:
     source: traffic
     approach: west
+    line: W_exit       # W_stop sits at the frame edge and catches few vehicles; W_exit catches the stream
     movements: []
     max_gap_s: 6
     min_vehicles: 4
     min_red_s: 30
+    min_green_s: 10
     start_offset_s: 0
     end_offset_s: 0
   N:                   # its stop-line traffic is mixed with free-left turns, so it follows the phase order
