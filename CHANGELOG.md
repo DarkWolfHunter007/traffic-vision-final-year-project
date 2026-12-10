@@ -14,6 +14,15 @@ The earlier code base (phases 01 to 13, 1 to 14 Oct 2026) is in git history only
 - `pattom detect-slices` draws the tiles, slices and counting lines on one frame, to place the region without a GPU.
 - The editor's live preview outlines the tiles and slices.
 
+## 2026-12-10: signal reader checked on the whole trial clip
+
+- Traffic-read heads can count a named line (`line: E_exit`) instead of the stop line. On the trial video East's
+  vehicles creep over `E_stop` during red, so its stop-line crossings ran on into West's green; `E_exit` is
+  crossed only while East moves. West uses `W_exit` because `W_stop` sits at the frame edge.
+- `min_green_s` drops a short burst of vehicles slipping through (a 2 s burst of 4 at 460 s on the trial).
+- Whole 10-minute trial clip: East and West within 1.7 to 4.1 s of the hand log (one East change 7 s apart),
+  North within 1.4 s, South's lamps four cycles of 135.0 to 135.2 s.
+
 ## 2026-12-10: signal timings read from the whole video
 
 - New `signal_reader` box and `pattom.signal_reader`: reads every signal cycle of a whole prepared video, because

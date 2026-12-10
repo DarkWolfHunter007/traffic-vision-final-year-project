@@ -73,6 +73,26 @@ def test_traffic_streams_become_greens():
     assert sr.traffic_greens(lull, 6, 4, 0, 0, 400) == [(100.0, "green"), (106.0, "red"), (118.0, "green"),
                                                          (124.0, "red")]
     assert sr.traffic_greens(lull, 6, 4, 0, 0, 400, min_red_s=30) == [(100.0, "green"), (124.0, "red")]
+    # four vehicles slipping through in 2 s are not a green
+    stray = [100, 104, 108, 112, 116, 120] + [160, 160.5, 161, 162] + [240, 244, 248, 252, 256]
+    assert sr.traffic_greens(stray, 6, 4, 0, 0, 400, min_red_s=30, min_green_s=10) == [
+        (100.0, "green"), (120.0, "red"), (240.0, "green"), (256.0, "red")]
+
+
+def test_traffic_head_can_read_a_named_line():
+    def row(t, name, kind, approach, movement="unknown"):
+        return {"time_s": str(t), "line_name": name, "line_type": kind, "approach": approach, "movement": movement}
+
+    rows = [row(1, "E_stop", "stop_line", "east"), row(2, "E_exit", "exit", "east"),
+            row(3, "E_stop", "stop_line", "east", "left"), row(4, "W_stop", "stop_line", "west"),
+            row(5, "E_arrival", "arrival", "east")]
+    # default: the approach's stop line only
+    assert sr.traffic_times(rows, {"approach": "east"}) == [1.0, 3.0]
+    assert sr.traffic_times(rows, {"approach": "east", "movements": ["left"]}) == [3.0]
+    # a named line replaces the stop line
+    assert sr.traffic_times(rows, {"approach": "east", "line": "E_exit"}) == [2.0]
+    with pytest.raises(ValueError, match="E_exti.*no crossings"):
+        sr.traffic_times(rows, {"approach": "east", "line": "E_exti"}, "E")
 
 
 def test_sequence_green_follows_two_other_heads():
