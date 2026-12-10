@@ -4,6 +4,17 @@ All notable changes since the restart on 14 Oct 2026. Newest first. Dates are th
 last block is the work of 25 Oct 2026 and is listed by theme because it was committed together.
 The earlier code base (phases 01 to 13, 1 to 14 Oct 2026) is in git history only.
 
+## 2026-12-10: signal timings read from the whole video
+
+- New `signal_reader` box and `pattom.signal_reader`: reads every signal cycle of a whole prepared video, because
+  Pattom's timing changes from cycle to cycle. Per head: lit lamps (measured, with sway tracking and per-lamp
+  thresholds chosen from the video), stop-line traffic streams (estimated), or the phase order (derived).
+  Writes `signal_log_auto.csv`, `signal_cycles.csv` and `signal_summary.csv` (mean, shortest, longest, spread).
+- Optional input ports in the graph: Stopped delay, Volume/capacity/V/C, Results sheet and Alternatives take the
+  reader's signal log when it is wired in, else their own Signal Log CSV setting.
+- Commands `pattom signal-read`, `signal-check` (automatic against hand log) and `signal-find-lamps`.
+- `configs/signal_reader.example.yaml` with South's lamp boxes measured on the trial video.
+
 ## 2026-10-25: editor redesign, safer runs, results sheet
 
 ### Editor pages

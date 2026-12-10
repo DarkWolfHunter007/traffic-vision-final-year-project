@@ -36,3 +36,5 @@ live_preview*.jpg
 *.csv.bak
 
 configs/detection_ensemble.yaml
+
+configs/signal_reader.yaml

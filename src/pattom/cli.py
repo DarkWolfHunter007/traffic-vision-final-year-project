@@ -143,6 +143,46 @@ def _count_check(args) -> None:
     print(f"written: {out}")
 
 
+def _signal_read(args) -> None:
+    from pattom.signal_reader import run_signal_reader
+
+    out = run_signal_reader(Path(args.video), Path(args.run_dir), Path(args.config))
+    print(f"written: {out}")
+    for r in csv_rows(out.parent / "signal_summary.csv"):
+        print(f"{r['signal_head']:>8} {r['source']:>8} cycles {r['cycles']:>3}  cycle mean {r['mean_cycle_s'] or '-':>7} s "
+              f"(shortest {r['min_cycle_s'] or '-'}, longest {r['max_cycle_s'] or '-'})  green mean {r['mean_green_s'] or '-'} s")
+
+
+def _signal_check(args) -> None:
+    from pattom.signal_reader import write_comparison
+
+    out = write_comparison(Path(args.auto), Path(args.manual), args.window_s)
+    for r in csv_rows(out):
+        diff = r["difference_s"] or "not found"
+        print(f"{r['signal_head']:>8} {r['state']:>6}  hand {r['manual_s']:>8}  auto {r['auto_s'] or '-':>8}  difference {diff}")
+    print(f"written: {out}")
+
+
+def _signal_find_lamps(args) -> None:
+    import yaml
+
+    from pattom.signal_reader import find_lamps
+
+    found = find_lamps(Path(args.video), Path(args.manual), args.seconds)
+    if not found:
+        print("No lamp followed the hand log. Log at least one green and one red per head, and check the video is the one logged.")
+        return
+    print("Suggested lamp boxes (check them on the picture before using them):")
+    print(yaml.safe_dump(found, sort_keys=True))
+
+
+def csv_rows(path: Path) -> list[dict[str, str]]:
+    import csv
+
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="pattom")
     sub = p.add_subparsers(required=True)
@@ -212,6 +252,24 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("signals", help="check a signal log read from the footage and summarise cycles")
     s.add_argument("log")
     s.set_defaults(func=_signals)
+
+    s = sub.add_parser("signal-read", help="read the signal timings of a whole prepared video (lamps, traffic, phase order)")
+    s.add_argument("video", help="prepared (constant-frame-rate) video")
+    s.add_argument("run_dir", help="run folder of that video; its crossings.csv is used for traffic-read heads")
+    s.add_argument("--config", default=str(REPO_ROOT / "configs" / "signal_reader.yaml"))
+    s.set_defaults(func=_signal_read)
+
+    s = sub.add_parser("signal-check", help="compare an automatic signal log with a hand log of the same video")
+    s.add_argument("auto", help="signal_log_auto.csv")
+    s.add_argument("manual", help="hand log, e.g. configs/signal_log.csv")
+    s.add_argument("--window-s", type=float, default=15.0, help="match changes at most this far apart")
+    s.set_defaults(func=_signal_check)
+
+    s = sub.add_parser("signal-find-lamps", help="suggest lamp boxes from a short hand log of the same video")
+    s.add_argument("video")
+    s.add_argument("manual", help="hand log covering the first minutes of the video")
+    s.add_argument("--seconds", type=float, default=300.0, help="how much of the video to look at")
+    s.set_defaults(func=_signal_find_lamps)
 
     s = sub.add_parser("delay", help="stopped delay per vehicle and approach, and queue length at each green")
     s.add_argument("tracks")

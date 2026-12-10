@@ -1,0 +1,56 @@
+# Copy to configs/signal_reader.yaml. Says how the "Signal timings from the video" box reads each signal head
+# over a whole prepared video (task T19). Pattom's timing changes from cycle to cycle, so the box reads every
+# cycle and reports the mean, shortest and longest instead of one fixed plan.
+#
+# Three ways to read a head:
+#   lamps    - the head faces the camera; its lit lamps are read from the pixels (measured)
+#   traffic  - its road's vehicles crossing the stop line in a stream mark the green (estimated; green includes amber)
+#   sequence - the green starts when one head's green ends and stops with another head's green (derived)
+#
+# Lamp boxes are pixels of the prepared video, [x1, y1, x2, y2], drawn tight around each lamp.
+# They were measured on data/cfr/trial_10minV2.mp4. On another recording the camera may sit differently:
+# check them on its first frame, or let the tool suggest them from a few hand-logged changes:
+#   uv run pattom signal-find-lamps <prepared video> <hand log csv> --seconds 300
+
+sample_fps: 5        # lamp frames read per second (0.2 s steps)
+smooth_s: 1.0        # majority vote over this window, against LED flicker and a vehicle passing in front
+min_state_s: 1.5     # a lamp state shorter than this is noise; the amber at Pattom lasts about 4 s (hand log)
+min_separation: 0.5  # a lamp's on and off brightness must separate at least this well (0 to 1), or the run stops
+sway_px: 3           # a head is searched this far from where it was in the previous sample
+max_drift_px: 20     # and never further than this from where it was in the first frame
+
+heads:
+  S:                 # overhead arm on the left: red, amber, and two green arrows at the bottom
+    source: lamps
+    head_box: [585, 375, 645, 451]  # the whole head, used to follow the camera's sway
+    lamps:
+      red:   [601, 387, 625, 405]
+      amber: [613, 409, 626, 420]
+      green: [618, 428, 633, 441]   # the straight/right arrow (bottom right)
+  # A head with only a green lamp (an arrow) is red while the arrow is dark. South's green left arrow
+  # (bottom left, box [598, 429, 612, 442]) can be read that way as its own head, e.g. S_left, but on the
+  # trial video it reads patchily (dim lamp, vehicles in front), so it is left out here.
+  E:
+    source: traffic
+    approach: east     # the approach name used in configs/lines.yaml
+    movements: []      # empty: every stop-line crossing; or e.g. [through, right] once movements are assigned
+    max_gap_s: 6       # a longer gap between crossings ends the stream
+    min_vehicles: 4    # a shorter stream is a stray crossing, not a green
+    min_red_s: 30      # streams closer than this are one green with a lull; South's red lasts about 90 s (lamps)
+    start_offset_s: 0  # added to the first crossing; set from a comparison with a hand log (signal-check)
+    end_offset_s: 0    # added to the last crossing
+  W:
+    source: traffic
+    approach: west
+    movements: []
+    max_gap_s: 6
+    min_vehicles: 4
+    min_red_s: 30
+    start_offset_s: 0
+    end_offset_s: 0
+  N:                   # its stop-line traffic is mixed with free-left turns, so it follows the phase order
+    source: sequence
+    starts_after: W    # North turns green after West's green ends ...
+    start_offset_s: 0  # ... this much later (set from the hand log)
+    ends_with: S       # and stops when South's green ends ...
+    end_offset_s: 0    # ... this much later (set from the hand log)

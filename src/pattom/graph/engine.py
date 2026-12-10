@@ -41,6 +41,7 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "ground": ("ground.py", "corrections.py", "runmeta.py"),
     "review": ("review.py",),
     "count": ("counting.py", "corrections.py", "ground.py", "runmeta.py"),
+    "signal_reader": ("signal_reader.py", "signals.py", "runmeta.py"),
     "delay_queue": ("delay.py", "corrections.py", "signals.py", "ground.py", "runmeta.py"),
     "emissions": ("emissions.py", "register.py", "values.py", "runmeta.py"),
     "indicators": ("indicators.py", "capacity.py", "signals.py", "register.py", "values.py", "runmeta.py"),
@@ -59,6 +60,7 @@ USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "compari
 # Files a stage reads from its input's folder besides the input itself.
 IMPLICIT_INPUTS: dict[str, tuple[str, ...]] = {
     "count": ("track_summary.csv", "track_summary_corrected.csv"),
+    "signal_reader": ("crossings.csv",),
     "delay_queue": ("track_summary.csv", "track_summary_corrected.csv"),
     "emissions": ("vehicle_delay.csv",),
     "indicators": ("stopped_delay.csv", "queue.csv", "interval_counts.csv"),
@@ -157,7 +159,7 @@ def validate_graph(spec: dict[str, Any]) -> list[str]:
 
     for node_id, node in nodes.items():
         for port in NODE_TYPES[node["type"]].inputs:
-            if (node_id, port.name) not in fed:
+            if (node_id, port.name) not in fed and not port.optional:
                 raise GraphError(f"Required input {node_id}.{port.name} is not connected")
 
     order: list[str] = []
