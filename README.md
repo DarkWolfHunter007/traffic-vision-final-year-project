@@ -58,7 +58,7 @@ The top bar has three pages, in the order to use them.
    - *Queue areas:* outline the queue area and click the stop point for each road, and give its signal head.
    - *Road widths:* measure each road width on the picture or type a tape width.
    - Saved steps are locked until you press **Edit**. Unsaved edits are kept in the browser if you leave the page.
-2. **Signal timings:** play the video and press **G**, **A** or **R** the moment a signal head changes; **1 to 4** picks the head. Log at least two greens per head so a full cycle can be measured. Save writes `configs/signal_log.csv`.
+2. **Signal timings:** play the video and press **G**, **A** or **R** the moment a signal head changes; **1 to 4** picks the head. Log at least two greens per head so a full cycle can be measured. Save writes `configs/signal_log.csv`. Pattom's timing changes from cycle to cycle, so for a whole recording use the **Signal timings from the video** box instead (below) and keep a short hand log only to check it.
 3. **Pipeline:** the node graph. **Run** runs every step in order; **Run up to selected** stops at the box you picked. A progress bar shows the step and time. Badges: CACHED (reused an earlier result), LOCKED (waiting for a decision or approval), SKIPPED (an earlier step did not finish). Hover a box or select it to see the exact reason. Each box's file dropdown lists only files for that step. The **Results sheet (PDF)** box makes a one-page report you can view in the editor and download.
 
 The pipeline can also be run from the command line:
@@ -67,6 +67,36 @@ The pipeline can also be run from the command line:
 uv run pattom graph configs/graphs/pattom.example.yaml --validate-only
 uv run pattom graph my_pipeline.yaml
 ```
+
+## Signal timings from the video
+
+Pattom's signals change their cycle and greens from cycle to cycle, so one hand-logged cycle cannot stand for an
+hour. The **Signal timings from the video** box (`signal_reader`, `pattom.signal_reader`) reads every cycle of a
+whole prepared video. Each signal head is read one of three ways, set in `configs/signal_reader.yaml` (copy
+`configs/signal_reader.example.yaml`):
+
+| Way | When | Value type | On the trial video |
+|---|---|---|---|
+| `lamps` | the head faces the camera; its lit lamps are read from the pixels, following the camera's sway | measured | South: within 0.4 s of the hand log at three changes; it also showed one hand-logged change 3 s late |
+| `traffic` | the head cannot be seen; a stream of vehicles crossing its stop line marks the green (green includes amber) | estimated | East and West: 1 to 4.5 s from the hand log, one East change 13 s apart |
+| `sequence` | neither works; the green starts when one head's green ends and stops with another's | derived | North: 1.4 to 6 s from the hand log |
+
+Wire it after **Counting** (it uses `crossings.csv`) and connect its `signal_log` output to the optional
+`signal_log` input of Stopped delay, Volume/capacity/V/C, Results sheet and Alternatives; their own Signal Log CSV
+setting is then not used. It writes `signal_log_auto.csv`, `signal_cycles.csv` (one row per head and cycle) and
+`signal_summary.csv` (mean, shortest, longest and spread of cycle, green and amber per head) in the run folder.
+
+Turning traffic blurs the traffic-read heads (a free left turn crosses the stop line on red). Once movements are
+assigned in `configs/lines.yaml`, list the movements that obey the head under `movements:`.
+
+```text
+uv run pattom signal-read data/cfr/clip.mp4 runs/test/clip
+uv run pattom signal-check runs/test/clip/signal_log_auto.csv configs/signal_log.csv
+uv run pattom signal-find-lamps data/cfr/clip.mp4 configs/signal_log.csv --seconds 300
+```
+
+`signal-check` matches every hand-logged change to the nearest automatic one. `signal-find-lamps` suggests lamp
+boxes for a new recording from a few hand-logged changes; check them on the picture before using them.
 
 ## Configs and gates
 
@@ -96,6 +126,7 @@ The signal log (`configs/signal_log.csv`) must hold a full cycle (two greens) fo
 | F Counting | `pattom.counting` | Done: arrival, stop and exit lines, movements |
 | F Capacity and V/C | `pattom.capacity` | Done: IRC SP 41 section 7.6, PCU table must be named |
 | F Signal phases | `pattom.signals` | Done: cycles and green, amber, red from the log |
+| F Signal timings from the video | `pattom.signal_reader` | Done: lamps, traffic or phase order per head; per-cycle table with mean, shortest, longest |
 | F Stopped delay, queue | `pattom.delay` | Done: needs the O6 definitions |
 | F Indicator table | `pattom.indicators` | Done |
 | G Emissions (idle CO2) | `pattom.emissions` | Done for idle CO2 from registered factors; moving-vehicle CO2 waits for a source |

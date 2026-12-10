@@ -776,7 +776,8 @@ const PORT_COLORS = {
   delays: "#ef4444",
   emissions: "#f97316",
   indicators: "#3b82f6",
-  index: "#14b8a6"
+  index: "#14b8a6",
+  signal_log: "#eab308"
 };
 
 let nodeTypes = {};
@@ -915,7 +916,8 @@ function render() {
       dot.dataset.dir = "in";
       const lbl = document.createElement("span");
       lbl.className = "port-name";
-      lbl.textContent = p.name;
+      lbl.textContent = p.optional ? `${p.name} (optional)` : p.name;
+      if (p.optional) lbl.title = "Optional: when nothing is connected, the box uses its own file setting.";
       row.append(dot, lbl);
       inCol.append(row);
     });

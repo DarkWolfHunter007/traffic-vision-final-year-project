@@ -96,7 +96,7 @@ repository's run folders; the ledger still shows O14 and O18 as open, which shou
 
 ## 8. What remains (not including SUMO)
 
-1. Log more signal cycles (at least three per head) and amber times for North, East and West, then rerun.
+1. Read the signal timings of the whole recording with the signal reader box (added 10 Dec 2026; the timing changes from cycle to cycle), check it against a short hand log, then rerun.
 2. Measure more tape points near the north and west stop lines and re-save the ground map; draw the West arrival line so West gets a volume.
 3. Read the stopped-speed threshold from the calibrated footage (closes O6) and replace the 5 km/h test value.
 4. Decide on the detector: re-run with the UVH-26 model or fine-tune (task T14), and close O7.

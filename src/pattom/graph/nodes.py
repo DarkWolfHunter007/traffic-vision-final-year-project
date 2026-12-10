@@ -30,6 +30,7 @@ PORT_COLORS: dict[str, str] = {
     "indicators": "#3b82f6",  # Blue
     "index": "#14b8a6",       # Teal
     "report": "#e11d48",      # Rose
+    "signal_log": "#eab308",  # Yellow
 }
 
 
@@ -37,6 +38,7 @@ PORT_COLORS: dict[str, str] = {
 class Port:
     name: str
     type: str
+    optional: bool = False  # an optional input may stay unconnected; the node then uses its own setting
 
     @property
     def color(self) -> str:
@@ -344,7 +346,7 @@ class NodeType:
             "name": self.name,
             "label": self.label,
             "category": self.category,
-            "inputs": [{"name": p.name, "type": p.type, "color": p.color} for p in self.inputs],
+            "inputs": [{"name": p.name, "type": p.type, "color": p.color, "optional": p.optional} for p in self.inputs],
             "outputs": [{"name": p.name, "type": p.type, "color": p.color} for p in self.outputs],
             "params": self.params,
             "required": list(self.required),
@@ -422,10 +424,22 @@ def _count(inputs, p):
     return {"counts": str(run_counting(_path(inputs["tracks"]), _path(p["lines"]), float(p["interval_s"]), float(p["offset_s"])))}
 
 
+def _signal_log(inputs, p) -> str | None:
+    """The signal log wired in from the signal reader, else the node's own file setting."""
+    return inputs.get("signal_log") or p.get("signal_log") or None
+
+
+def _signal_reader(inputs, p):
+    from pattom.signal_reader import run_signal_reader
+
+    return {"signal_log": str(run_signal_reader(_path(inputs["video"]), _path(inputs["counts"]).parent,
+                                                _path(p["config"])))}
+
+
 def _delay(inputs, p):
     from pattom.delay import run_delay_queue
 
-    sig_raw = p.get("signal_log")
+    sig_raw = _signal_log(inputs, p)
     signal_log = _path(sig_raw) if sig_raw else None
     return {"delays": str(run_delay_queue(_path(inputs["tracks"]), _path(p["definitions"]), float(p["interval_s"]),
                                           signal_log, float(p["offset_s"]), bool(p.get("allow_draft", False))))}
@@ -444,7 +458,7 @@ def _indicators(inputs, p):
     run_dir = _path(inputs["counts"]).parent
     if _path(inputs["delays"]).parent != run_dir:
         raise ValueError("counts and delays come from different run folders")
-    sig_raw = p.get("signal_log")
+    sig_raw = _signal_log(inputs, p)
     if not sig_raw:
         raise ValueError("indicators stage requires a signal_log file (e.g. read from footage)")
     return {"indicators": str(run_indicators(run_dir, _path(p["config"]), _path(sig_raw)))}
@@ -459,7 +473,8 @@ def _congestion(inputs, p):
 def _results_report(inputs, p):
     from pattom.report import build_pdf
 
-    return {"report": str(build_pdf(_path(inputs["index"]), _path(p["config"]), _path(p["signal_log"]), _path(p["formula"])))}
+    return {"report": str(build_pdf(_path(inputs["index"]), _path(p["config"]), _path(_signal_log(inputs, p)),
+                                    _path(p["formula"])))}
 
 
 
@@ -527,7 +542,7 @@ def _alternatives(inputs, p):
 
     cfg = _load(p)
     out = _decision_dir(inputs["problems"])
-    cycles = write_cycles(_path(p["signal_log"]), cfg["head_groups"], out)
+    cycles = write_cycles(_path(_signal_log(inputs, p)), cfg["head_groups"], out)
     slot = _slot_of(_path(inputs["problems"])) if _path(inputs["problems"]).stat().st_size else "test"
     return {"alternatives": str(build_alternatives(cycles, _path(inputs["problems"]), _path(p["config"]), slot, out))}
 
@@ -711,10 +726,26 @@ _TYPES = [
         },
     ),
     NodeType(
+        name="signal_reader",
+        label="Signal timings from the video (F)",
+        category="Measurements",
+        inputs=(_P("video", "video"), _P("counts", "counts")),
+        outputs=(_P("signal_log", "signal_log"),),
+        params={"config": _cfg("signal_reader.yaml")},
+        run=_signal_reader,
+        required=(),
+        param_schema={
+            "config": {"type": "file", "label": "Signal reader config YAML", "filter": [".yaml", ".yml"],
+                       "default": _cfg("signal_reader.yaml"), "required": True,
+                       "description": "Says how each signal head is read: from its lamps, from its road's traffic, or from the phase order. Copy configs/signal_reader.example.yaml to start. Connect the output to the signal log input of the later boxes; their own Signal Log CSV setting is then not used."},
+        },
+        gate_checker=_section_gate("T19", "Signal reader", {"heads": "signal heads and how each is read"}),
+    ),
+    NodeType(
         name="delay_queue",
         label="Stopped delay and queue (F)",
         category="Traffic Parameters",
-        inputs=(_P("tracks", "tracks"),),
+        inputs=(_P("tracks", "tracks"), _P("signal_log", "signal_log", optional=True)),
         outputs=(_P("delays", "delays"),),
         params={"definitions": _cfg("definitions.yaml"), "signal_log": None, "interval_s": 900.0,
                 "offset_s": 0.0, "allow_draft": False},
@@ -748,7 +779,7 @@ _TYPES = [
         name="indicators",
         label="Volume, capacity, V/C (F)",
         category="Traffic Parameters",
-        inputs=(_P("counts", "counts"), _P("delays", "delays")),
+        inputs=(_P("counts", "counts"), _P("delays", "delays"), _P("signal_log", "signal_log", optional=True)),
         outputs=(_P("indicators", "indicators"),),
         params={"config": _cfg("indicators.yaml"), "signal_log": _cfg("signal_log.csv")},
         run=_indicators,
@@ -777,7 +808,7 @@ _TYPES = [
         name="results_report",
         label="Results sheet (PDF)",
         category="Analysis & Emissions",
-        inputs=(_P("index", "index"),),
+        inputs=(_P("index", "index"), _P("signal_log", "signal_log", optional=True)),
         outputs=(_P("report", "report"),),
         params={"config": _cfg("indicators.yaml"), "signal_log": _cfg("signal_log.csv"), "formula": _cfg("congestion.yaml")},
         run=_results_report,
@@ -802,7 +833,7 @@ _TYPES = [
         name="alternatives",
         label="Signal-timing alternatives (I)",
         category="Decision",
-        inputs=(_P("problems", "problems"),),
+        inputs=(_P("problems", "problems"), _P("signal_log", "signal_log", optional=True)),
         outputs=(_P("alternatives", "alternatives"),),
         params={"config": _cfg("decision.yaml"), "signal_log": _cfg("signal_log.csv"), "_sections": ["head_groups", "alternatives"]},
         run=_alternatives,
