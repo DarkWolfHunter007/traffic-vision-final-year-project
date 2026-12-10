@@ -70,24 +70,30 @@ uv run pattom graph my_pipeline.yaml
 
 ## Signal timings from the video
 
-Pattom's signals change their cycle and greens from cycle to cycle, so one hand-logged cycle cannot stand for an
+Pattom's signals may change their cycle and greens over the day, so one hand-logged cycle cannot stand for an
 hour. The **Signal timings from the video** box (`signal_reader`, `pattom.signal_reader`) reads every cycle of a
 whole prepared video. Each signal head is read one of three ways, set in `configs/signal_reader.yaml` (copy
 `configs/signal_reader.example.yaml`):
 
-| Way | When | Value type | On the trial video |
+| Way | When | Value type | On the trial video (10 min) |
 |---|---|---|---|
 | `lamps` | the head faces the camera; its lit lamps are read from the pixels, following the camera's sway | measured | South: within 0.4 s of the hand log at three changes; it also showed one hand-logged change 3 s late |
-| `traffic` | the head cannot be seen; a stream of vehicles crossing its stop line marks the green (green includes amber) | estimated | East and West: 1 to 4.5 s from the hand log, one East change 13 s apart |
-| `sequence` | neither works; the green starts when one head's green ends and stops with another's | derived | North: 1.4 to 6 s from the hand log |
+| `traffic` | the head cannot be seen; a stream of vehicles crossing a counting line marks the green (green includes amber) | estimated | East and West (from `E_exit`, `W_exit`): 1.7 to 4.1 s from the hand log, one East change 7 s apart |
+| `sequence` | neither works; the green starts when one head's green ends and stops with another's | derived | North: 0.7 and 1.4 s from the hand log |
+
+On the trial video (minutes 10 to 20 of `FULL-Video.mov`) South's lamps gave four cycles of 135.0 to 135.2 s, with
+greens of 38.8 to 39.0 s and ambers of 3.8 to 4.2 s. Whether the plan changes over the hour is for the full run to show.
 
 Wire it after **Counting** (it uses `crossings.csv`) and connect its `signal_log` output to the optional
 `signal_log` input of Stopped delay, Volume/capacity/V/C, Results sheet and Alternatives; their own Signal Log CSV
 setting is then not used. It writes `signal_log_auto.csv`, `signal_cycles.csv` (one row per head and cycle) and
 `signal_summary.csv` (mean, shortest, longest and spread of cycle, green and amber per head) in the run folder.
 
-Turning traffic blurs the traffic-read heads (a free left turn crosses the stop line on red). Once movements are
-assigned in `configs/lines.yaml`, list the movements that obey the head under `movements:`.
+A traffic-read head counts its approach's stop line unless `line:` names another counting line. Use a line just
+inside the junction where vehicles creep over the stop line during red: on the trial video East's stop-line
+crossings ran on 20 s into West's green, while `E_exit` was crossed only while East moved. `min_green_s` drops a
+few vehicles slipping through. Once movements are assigned in `configs/lines.yaml`, `movements:` keeps only the
+movements that obey the head.
 
 ```text
 uv run pattom signal-read data/cfr/clip.mp4 runs/test/clip
