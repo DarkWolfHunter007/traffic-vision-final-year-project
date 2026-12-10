@@ -104,6 +104,23 @@ uv run pattom signal-find-lamps data/cfr/clip.mp4 configs/signal_log.csv --secon
 `signal-check` matches every hand-logged change to the nearest automatic one. `signal-find-lamps` suggests lamp
 boxes for a new recording from a few hand-logged changes; check them on the picture before using them.
 
+## Sliced detection (SAHI)
+
+Far vehicles on the North and East arms are small in a 4K frame that the detector shrinks to 1280 px. With a
+`slicing:` block in the detection config, the detect step also cuts a region into overlapping slices and detects
+each slice at full size, as in SAHI (Akyon, Altinuc and Temizel, ICIP 2022). The full-frame pass still runs, and
+all boxes are merged before tracking: `merge: nmm` with `match_metric: ios` joins a vehicle cut by a slice edge into
+one box. Every setting must be written; none has a default. See the commented block in
+`configs/detection.example.yaml`.
+
+Each slice adds one detector pass per processed frame, and the run record shows `detector_passes_per_frame`,
+`elapsed_s` and `s_per_processed_frame`, so the cost of the long video can be worked out from the 10-minute clip.
+Check where the slices fall before a run (no GPU needed):
+
+```text
+uv run pattom detect-slices data/cfr/clip.mp4 --config configs/detection_sahi.yaml --at 60
+```
+
 ## Configs and gates
 
 Active configs are copied from the `*.example.yaml` files and tuned per site; they are not committed.
@@ -125,7 +142,7 @@ The signal log (`configs/signal_log.csv`) must hold a full cycle (two greens) fo
 |---|---|---|
 | Source register, labelled values, run metadata | `pattom.register`, `pattom.values`, `pattom.runmeta` | Done |
 | B Preparation | `pattom.prepare` | Done: VFR probe, constant-frame-rate copy (reuses a verified copy), lens calibration, undistortion |
-| C Detection | `pattom.detection` | Done: YOLO, optional far-arm tiles, explicit label mapping; UVH-26 config for auto-rickshaws |
+| C Detection | `pattom.detection` | Done: YOLO, optional far-arm tiles or SAHI slicing, explicit label mapping; UVH-26 config for auto-rickshaws |
 | D Tracking | `pattom.tracking` | Done: ByteTrack |
 | E Review | `pattom.review` | Done: flags doubtful tracks with pictures |
 | F Ground map, drift | `pattom.ground` | Done: homography, check error in metres, drift check |

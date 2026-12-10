@@ -4,6 +4,16 @@ All notable changes since the restart on 14 Oct 2026. Newest first. Dates are th
 last block is the work of 25 Oct 2026 and is listed by theme because it was committed together.
 The earlier code base (phases 01 to 13, 1 to 14 Oct 2026) is in git history only.
 
+## 2026-12-10: sliced detection (SAHI)
+
+- Optional `slicing:` block in the detection config: a region is cut into overlapping slices (SAHI's grid), each
+  detected on its own, plus the full-frame pass. Boxes are merged by `nms` or `nmm` (SAHI's GREEDYNMM), with `iou`
+  or `ios` matching, class-aware or not. Every setting must be written.
+- Run records keep the slice grid, detector passes per frame, elapsed time and seconds per processed frame. Reusing
+  a detections file now also checks the slicing settings. The two-model modes record each model's tiles and slices.
+- `pattom detect-slices` draws the tiles, slices and counting lines on one frame, to place the region without a GPU.
+- The editor's live preview outlines the tiles and slices.
+
 ## 2026-12-10: signal reader checked on the whole trial clip
 
 - Traffic-read heads can count a named line (`line: E_exit`) instead of the stop line. On the trial video East's

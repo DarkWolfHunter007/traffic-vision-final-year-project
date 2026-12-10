@@ -47,6 +47,13 @@ def _detect(args) -> None:
     print(out)
 
 
+def _detect_slices(args) -> None:
+    from pattom.detection import DetectionConfig, draw_slices
+
+    cfg = DetectionConfig.load(Path(args.config))
+    print(draw_slices(Path(args.video), cfg, args.at, Path(args.out), Path(args.lines)))
+
+
 def _track(args) -> None:
     from pattom.tracking import TrackerConfig, run_tracking
 
@@ -219,6 +226,14 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--slot", required=True)
     s.add_argument("--config", default=str(REPO_ROOT / "configs" / "detection.yaml"))
     s.set_defaults(func=_detect)
+
+    s = sub.add_parser("detect-slices", help="draw the detection tiles and slices on one frame (no GPU needed)")
+    s.add_argument("video")
+    s.add_argument("--config", default=str(REPO_ROOT / "configs" / "detection.yaml"))
+    s.add_argument("--at", type=float, default=60.0, help="time of the frame in seconds")
+    s.add_argument("--lines", default=str(REPO_ROOT / "configs" / "lines.yaml"), help="counting lines to draw too")
+    s.add_argument("--out", default=str(REPO_ROOT / "outputs" / "detection_slices.jpg"))
+    s.set_defaults(func=_detect_slices)
 
     s = sub.add_parser("track", help="run ByteTrack on a detections.csv -> tracks.csv")
     s.add_argument("detections")

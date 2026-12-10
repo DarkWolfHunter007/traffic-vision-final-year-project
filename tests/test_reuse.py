@@ -61,3 +61,13 @@ def test_an_incomplete_file_is_never_reused(setup):
 def test_two_model_modes_always_detect(setup):
     video, cfg, _, _ = setup
     assert reuse.adopt_detections({"video": str(video)}, params(cfg, mode="two_models")) == (None, "")
+
+
+def test_changed_slicing_means_detect_again(setup):
+    video, cfg, _, _ = setup
+    slicing = {"region": [0, 0, 100, 100], "slice_px": [50, 50], "overlap": 0.2, "imgsz": 640, "merge": "nmm",
+               "match_metric": "ios", "match_threshold": 0.5, "class_aware": True}
+    cfg.write_text(yaml.safe_dump({"weights": "models/w.pt", "class_map": {"car": "car"}, "confidence_threshold": 0.1,
+                                   "process_fps": 15, "imgsz": 1280, "half": False, "slicing": slicing}))
+    out, note = reuse.adopt_detections({"video": str(video)}, params(cfg))
+    assert out is None and "slicing settings differ" in note
