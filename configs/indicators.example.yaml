@@ -10,3 +10,4 @@ volume_line_type: arrival     # arrival lines measure demand; stop lines measure
 effective_green: displayed_green   # or green_plus_amber_minus_lost (SP 41 p. 78)
 approaches:
   north: {width_m: null, gradient_pct: 0.0, signal_head: N}   # width measured on site
+  # A free left does not wait for the green. With a lane of its own: volume_lines: [N_in]. In a shared lane: exclude_movements: [free_left]

@@ -226,6 +226,22 @@ def test_mean_delay_over_counted_vehicles(run):
     assert float(row["mean_stopped_delay_s"]) == pytest.approx(total / 5, abs=1e-3)
 
 
+def test_free_left_from_a_shared_lane_can_be_left_out_of_vc(run):
+    delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900, signal_log=run / "signals.csv")
+    fields = ["slot", "interval_start_s", "interval_end_s", "line_name", "line_type", "approach", "movement", "class", "count", "value_type"]
+    _write_csv(run / "interval_counts.csv", fields, [["peak", 0.0, 900.0, "N_in", "entry", "north", m, "car", n, "measured"]
+                                                      for m, n in (("through", 50), ("free_left", 20), ("unknown", 5))])
+    cfg = {"pcu_table": "table_3_1", "class_to_pcu_row": {"car": "passenger_car"}, "volume_line_type": "entry",
+           "effective_green": "displayed_green"}
+    for extra, want in (({}, 75), ({"exclude_movements": ["free_left"]}, 55)):
+        (run / "indicators.yaml").write_text(yaml.safe_dump({**cfg, "approaches": {"north": {"width_m": 7.0, "signal_head": "N", **extra}}}))
+        indicators.run_indicators(run, run / "indicators.yaml", run / "signals.csv")
+        assert float(next(csv.DictReader(open(run / "approach_indicators.csv")))["volume_pcu_h"]) == want * 4.0
+    (run / "indicators.yaml").write_text(yaml.safe_dump({**cfg, "approaches": {"north": {"width_m": 7.0, "signal_head": "N", "exclude_movements": ["freeleft"]}}}))
+    with pytest.raises(ValueError, match="freeleft"):  # a typing mistake must not count the free left again in silence
+        indicators.run_indicators(run, run / "indicators.yaml", run / "signals.csv")
+
+
 def test_short_last_interval_can_be_left_out(run):
     delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900, signal_log=run / "signals.csv")
     fields = ["slot", "interval_start_s", "interval_end_s", "line_name", "line_type", "approach", "movement", "class", "count", "value_type"]

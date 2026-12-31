@@ -31,7 +31,8 @@
       "v0.5.3": "2026-12-23: D24 (road map from the painted crossings) and D25 (stopped speed 3 km/h, delay per counted vehicle) added, chosen by the AI after the user asked it to do so. O6 has a working value and stays PARTIAL.",
       "v0.5.4": "2026-12-23: evidence added to T31 (draft SUMO model of the existing case, load check only). No SUMO results were produced; runs wait for the MCE (D4).",
       "v0.5.5": "2026-12-31: D26 to D28 added (who collects what, no measuring on the road, evening hour planned, index to be compared in SUMO). Conflict found, not settled: D17 records min-max scaling for delay and queue, but configs/congestion.yaml and all reported indexes use delay / cycle and queue / road space; the guide is asked to check the exact formula (outputs/Pattom_guide_confirmation.pdf). The hand-count reference is the average of the two counters per road, fixed before any count came in. The detector comparison (O7) is postponed until after the presentation.",
-      "v0.5.6": "2026-12-31: D29 added (IRC 93-1985 and IRC 35:2015 registered with the user's approval)."
+      "v0.5.6": "2026-12-31: D29 added (IRC 93-1985 and IRC 35:2015 registered with the user's approval).",
+      "v0.5.7": "2026-12-31: O9 decided (North and East have free lefts too) and D30 added. West was counted at a place where most vehicles were not tracked yet; the corrected results are in runs/offpeak/full_v2 (West 1,108 vehicles in the hour instead of 391, V/C 0.89 to 0.97). T18 and T31 set to PENDING. Finding: with the present index formula the draft options hardly change the average index of North, South and East (estimate 0.48 to 0.46 to 0.48), while waiting falls 28 %; the guide is asked to divide delay by today's cycle in every case (form item 1) and to allow an estimate of West's waiting for the emission score (item 16)."
     },
     "review_order": ["T44", "T38", "T41", "T42", "T43", "T24", "T49", "T50", "T01", "T02", "T46", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10", "T48", "T11", "T12", "T13", "T14", "T45", "T15", "T16", "T18", "T17", "T19", "T20", "T21", "T22", "T47", "T23", "T25", "T26", "T27", "T28", "T29", "T30", "T31", "T32", "T33", "T36", "T34", "T35", "T37", "T39", "T40"],
     "documents": {
@@ -157,7 +158,8 @@
     "D26": {"text": "Group of four shares the data collection: Nandana (road widths and lengths from Google Earth), Niramayi (films the N, E, W signals), Ayman (fuel of 50 autos, East delay check), Allen (guide, computer, camera). The three others do the hand counts, because Allen has seen the computer's numbers. Nobody measures on the road: it would obstruct traffic. Widths from Google Earth are labelled estimated and need the guide's yes (they are not in the source register). The six earlier distances near South were measured with a tape at the site.", "source": "User, 31 Dec 2026", "guide_confirmed": false},
     "D27": {"text": "A new evening hour is to be recorded as the peak slot, after the members' data: planned for Monday 4 January 2027, 4:15 pm, 65 minutes, same camera spot. The off-peak hour is finished first and stays the main result; if the presentation is before 7 January, the evening gives counts and V/C only. Changes D19 once recorded.", "source": "User, 31 Dec 2026 (new evening hour); date and length proposed by the AI", "guide_confirmed": false},
     "D28": {"text": "Goal in the user's words: reduce the pollution of the junction by reducing its congestion index. The congestion index is therefore to be compared for the existing and the selected timing in SUMO too, with the same formula, labelled simulated. Not built yet: sumo-compare gives delay, stops, queue and CO2 only. Lower pollution stays a hypothesis until simulated.", "source": "User, 31 Dec 2026", "guide_confirmed": false},
-    "D29": {"text": "IRC 93-1985 (cycle at most 120 s preferred, vehicle phase at least 16 s, pedestrian green) and IRC 35:2015 (zebra stripe size, map check only) added to the source register. The 60 s in IRC 93 is the controller's range (p. 29), not a limit on green; 60 s as the longest green stays the project's proposal.", "source": "User, 31 Dec 2026", "guide_confirmed": false}
+    "D29": {"text": "IRC 93-1985 (cycle at most 120 s preferred, vehicle phase at least 16 s, pedestrian green) and IRC 35:2015 (zebra stripe size, map check only) added to the source register. The 60 s in IRC 93 is the controller's range (p. 29), not a limit on green; 60 s as the longest green stays the project's proposal.", "source": "User, 31 Dec 2026", "guide_confirmed": false},
+    "D30": {"text": "Free lefts stay out of V/C on every road, because they do not need the green. South and East have their own free-left lane and line. North's free left shares the road, so it is left out by movement: V/C 0.66 to 0.85 without it, 0.81 to 1.06 with it. The guide is asked (form item 18). West's count line stands inside the junction (x = 1100 px), because the detector sees West vehicles too late at its mouth.", "source": "User, 31 Dec 2026 (free lefts on the picture); AI, line place and leaving out North's free left", "guide_confirmed": false}
   },
   "open_decisions": {
     "_note": "status: OPEN, PARTIAL (part decided, part open) or DECIDED. A task waiting on an O id is unblocked only when that id is DECIDED.",
@@ -202,9 +204,9 @@
       "resolution": "Evening outflow from about 4:15 pm (D6). The morning rush from about 8:30 is noted."
     },
     "O9": {
-      "status": "OPEN",
+      "status": "DECIDED",
       "text": "Whether free-left movements exist on North, South and East as the user described.",
-      "resolution": "Check on the footage (T18)."
+      "resolution": "Yes, on all three. The user marked North and East on the picture on 31 Dec 2026; the footage shows them too (in 60 min at least 483 on North, 115 on East, 683 on South). West is open; no vehicle was seen to turn left there except 2 in the hour."
     },
     "O10": {
       "status": "DECIDED",
@@ -446,10 +448,10 @@
       "depends_on": ["T11", "O9", "O10"],
       "output": "Counting line and movement definitions per approach, with free-left movements separate",
       "done_when": "Every line sits where vehicles are fully visible and the counting rule is written down",
-      "status": "BLOCKED",
+      "status": "PENDING",
       "evidence": "",
       "notes": "Check O9 (free lefts) and O10 (west handling) on the footage. Avoid zones where vehicles are cut off at the frame edge or hidden by cables (check on the test clip). Add arrival lines upstream of the longest queue where visible, as defined in T46; counts at the stop line alone measure discharge, not demand.",
-      "history": ["v0.3.0 2026-10-14: dependencies or wording changed after the Opus 5.5 review"]
+      "history": ["v0.3.0 2026-10-14: dependencies or wording changed after the Opus 5.5 review", "v0.5.7 2026-12-31: O9 decided; PENDING"]
     },
     "T19": {
       "title": "Read the signal phases and cycle from the footage",
@@ -593,10 +595,10 @@
       "depends_on": ["T04", "T18", "T19", "O9"],
       "output": "Network with approaches, lanes, allowed movements, free lefts and the observed signal program",
       "done_when": "Network loads and the signal program matches the observed phases",
-      "status": "BLOCKED",
-      "evidence": "Draft, 23 Dec 2026: runs/offpeak/full/sumo_existing. The network loads, the signal program matches the observed phases, and all 5,941 vehicles of the hour enter. Not calibrated. Three lanes per road, straight roads, 0.25 s step and the turns of 1,374 vehicles are AI assumptions. Only South has a free left in the model; O9 is still open.",
+      "status": "PENDING",
+      "evidence": "Draft, 23 Dec 2026: runs/offpeak/full/sumo_existing. The network loads, the signal program matches the observed phases, and all 5,941 vehicles of the hour enter. Not calibrated. Three lanes per road, straight roads, 0.25 s step and the turns of 1,374 vehicles are AI assumptions. Only South has a free left in that draft. New draft, 31 Dec 2026: runs/offpeak/full_v2/sumo_existing, with free lefts on North, South and East and the corrected West count; all 6,781 vehicles enter (about 1 % more than counted, because each stream is rounded up). Not calibrated.",
       "notes": "Mixed, lane-less traffic is hard to model. Decide how two-wheelers are represented.",
-      "history": ["v0.3.0 2026-10-14: dependencies or wording changed after the Opus 5.5 review", "v0.5.4 2026-12-23: draft of the existing case built and load-checked; stays BLOCKED until O9 is answered"]
+      "history": ["v0.3.0 2026-10-14: dependencies or wording changed after the Opus 5.5 review", "v0.5.4 2026-12-23: draft of the existing case built and load-checked; stays BLOCKED until O9 is answered", "v0.5.7 2026-12-31: O9 decided; PENDING"]
     },
     "T32": {
       "title": "Build demand from the YOLO counts",
