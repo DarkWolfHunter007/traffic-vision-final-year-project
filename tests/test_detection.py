@@ -178,3 +178,114 @@ def test_slices_can_be_drawn_on_a_frame(tmp_path):
     assert cv2.imread(str(out)).shape == (180, 320, 3)
     with pytest.raises(ValueError, match="could not read a frame"):
         detection.draw_slices(video, _cfg(slicing=slicing), 99.0, tmp_path / "t.jpg")
+
+
+@needs_ffmpeg
+def test_a_stopped_run_carries_on_and_gives_the_same_file(tmp_path, monkeypatch):
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=2",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+
+    def box(image):  # depends on the picture, so a wrong frame after resuming would show
+        return [(np.array([1, 2, 30, float(image.mean())]), 0.9, "car"), (np.array([0, 0, 5, 5]), 0.5, "person")]
+
+    whole = detection.run_detection(video, "test", _cfg(), detector=FakeDetector(box), out_dir=tmp_path / "a")
+    real_init = detection.Partial.__init__
+    monkeypatch.setattr(detection.Partial, "__init__", lambda self, d, k: real_init(self, d, k, every_s=0.0))
+    calls = []
+
+    def stops(image):
+        calls.append(1)
+        if len(calls) == 9:
+            raise KeyboardInterrupt
+        return box(image)
+
+    with pytest.raises(KeyboardInterrupt):
+        detection.run_detection(video, "test", _cfg(), detector=FakeDetector(stops), out_dir=tmp_path / "b")
+    assert not (tmp_path / "b" / "detections.csv").exists()
+    rest = FakeDetector(box)
+    again = detection.run_detection(video, "test", _cfg(), detector=rest, out_dir=tmp_path / "b")
+    assert again.read_bytes() == whole.read_bytes()
+    assert len(rest.calls) == 20 - 8
+    a, b = (json.loads((tmp_path / d / "detections.run.json").read_text())["parameters"] for d in "ab")
+    assert b["resumed"] and a["ignored_label_counts"] == b["ignored_label_counts"] and a["frames_read"] == b["frames_read"]
+    assert not (tmp_path / "b" / "detections.partial.json").exists()
+
+
+def test_cut_boxes_are_dropped_and_close_bikes_stay_apart():
+    img = np.zeros((400, 1000, 3), np.uint8)
+    sl = dict(region=[100, 100, 900, 300], slice_px=[500, 200], overlap=0.2, imgsz=640, merge="nms", match_metric="iou",
+              match_threshold=0.6, class_aware=True, cut_edge_px=4)
+    a, b = [300, 150, 340, 210], [318, 152, 358, 212]  # two bikes side by side: IoU 0.36, smaller-box overlap 0.53
+    car = [560, 150, 660, 200]  # crosses the first slice's right edge (x = 600)
+
+    def predict(image):
+        if image.shape[1] == 1000:
+            return [(np.array(car, float), 0.6, "car")]
+        x0 = 100 if not predict.calls else 400
+        predict.calls += 1
+        out = []
+        for box, label in ((a, "motorcycle"), (b, "motorcycle"), (car, "car")):
+            x1, x2 = max(box[0] - x0, 0), min(box[2] - x0, 500)
+            if x2 > x1:
+                out.append((np.array([x1, box[1] - 100, x2, box[3] - 100], float), 0.8, label))
+        return out
+
+    def found(**change):
+        predict.calls = 0
+        cfg = _cfg(slicing={**sl, **change})
+        dets = detection.detect_frame(img, cfg, FakeDetector(predict))
+        return sorted((d["raw_label"], [round(v) for v in d["xyxy"]]) for d in dets)
+
+    assert found() == [("car", car), ("motorcycle", a), ("motorcycle", b)]
+    joined = found(merge="nmm", match_metric="ios", match_threshold=0.5, cut_edge_px=None)
+    assert [label for label, _ in joined].count("motorcycle") == 1
+    with pytest.raises(ValueError, match="cut_edge_px"):
+        detection.check_slicing({**sl, "cut_edge_px": 300})
+
+
+def _stopped_run(tmp_path, monkeypatch):
+    """A 2 s video, its full result, and a run in folder b that stopped after 8 of 20 frames."""
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=2",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+
+    def box(image):
+        return [(np.array([1, 2, 30, float(image.mean())]), 0.9, "car")]
+
+    def stop_after(n):
+        seen = []
+
+        def predict(image):
+            seen.append(1)
+            if len(seen) > n:
+                raise KeyboardInterrupt
+            return box(image)
+        return FakeDetector(predict)
+
+    whole = detection.run_detection(video, "test", _cfg(), detector=FakeDetector(box), out_dir=tmp_path / "a")
+    real_init = detection.Partial.__init__
+    save_every = [0.0]
+    monkeypatch.setattr(detection.Partial, "__init__", lambda self, d, k: real_init(self, d, k, every_s=save_every[0]))
+    with pytest.raises(KeyboardInterrupt):
+        detection.run_detection(video, "test", _cfg(), detector=stop_after(8), out_dir=tmp_path / "b")
+    return video, whole, box, stop_after, save_every
+
+
+def test_two_stopped_runs_with_different_settings_are_never_mixed(tmp_path, monkeypatch):
+    video, whole, box, stop_after, save_every = _stopped_run(tmp_path, monkeypatch)
+    save_every[0] = 1e9  # the second run stops before its first save
+    with pytest.raises(KeyboardInterrupt):
+        detection.run_detection(video, "test", _cfg(confidence_threshold=0.2), detector=stop_after(15), out_dir=tmp_path / "b")
+    first_again = FakeDetector(box)
+    out = detection.run_detection(video, "test", _cfg(), detector=first_again, out_dir=tmp_path / "b")
+    assert len(first_again.calls) == 20  # from the start, not from the place the first run had reached
+    assert out.read_bytes() == whole.read_bytes()
+
+
+def test_a_stopped_run_starts_again_after_the_detection_code_changed(tmp_path, monkeypatch):
+    video, whole, box, _, _ = _stopped_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(detection, "DETECTION_CODE", "another version")
+    d = FakeDetector(box)
+    assert detection.run_detection(video, "test", _cfg(), detector=d, out_dir=tmp_path / "b").read_bytes() == whole.read_bytes()
+    assert len(d.calls) == 20

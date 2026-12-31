@@ -3,15 +3,22 @@
 # Coordinates in metres, x east, y north.
 
 centre_xy:                    # junction centre, e.g. [0, 0]
-approaches: {}                # {north: {end_xy: [x, y], lanes_in: , lanes_out: , speed_kmh: }, ...}
+approaches: {}                # {north: {end_xy: [x, y], lanes_in: , lanes_out: , speed_kmh: , width_in_m: , width_out_m: }, ...}
+                              # a free left with its own lane: slip_left: {to: west, width_m: }; list it in free_left too
 vtypes: {}                    # per class, from the footage or a registered source (no SUMO defaults, D15)
 #   car: {length_m: , min_gap_m: , max_speed_kmh: , accel: , decel: }
+#   car: {register_row: car, max_speed_kmh: }   # or sizes and accelerations from the register (kt2018)
 
 inputs: {}
-#   approach_groups: {north: NS, east: EW}
-#   phase_order: [NS, EW]
+#   approach_groups: {north: N, south: S, east: E, west: W}
+#   compatible_groups: [[N, S]]   # groups that may be green together; right-turners then give way
+#   free_left: []             # approaches whose left turn does not wait for the signal
+#   lateral_resolution_m:     # lane-less traffic (sublane model); leave out for ordinary lanes
+#   step_length_s:            # time step; not longer than the shortest headway in vtypes
+#   min_interval_s:           # leave out counting intervals shorter than this (the end of the recording)
+#   phase_order: [N, S, E, W] # only used by plans without start times
 #   all_red_s:                # measured
-#   demand_line_type:         # arrival or stop_line
+#   demand_line_type:         # arrival, stop_line or entry
 #   unknown_movement:         # exclude or proportional
 
 run: {}

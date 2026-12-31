@@ -73,3 +73,44 @@ def test_bad_line_config_rejected(tmp_path):
                                             "endpoints_px": [[0, 0], [1, 1]], "direction": "left"}]}))
     with pytest.raises(ValueError, match="type must be"):
         counting.load_lines(p)
+
+
+def test_a_vehicle_standing_on_a_line_is_counted_once():
+    from pattom.counting import once_per_vehicle
+
+    rows = [{"track_id": 1, "line_name": "N_stop", "time_s": t} for t in (3.0, 4.0, 9.0)]
+    rows += [{"track_id": 2, "line_name": "N_stop", "time_s": 5.0}, {"track_id": 1, "line_name": "S_leave", "time_s": 12.0}]
+    kept = once_per_vehicle(rows)
+    assert [(r["track_id"], r["line_name"], r["time_s"]) for r in kept] == [
+        (2, "N_stop", 5.0), (1, "N_stop", 9.0), (1, "S_leave", 12.0)]
+
+
+def test_a_line_can_use_the_box_middle_for_long_vehicles():
+    from pattom.counting import Line, find_crossings
+
+    line = Line("S_in", "entry", "south", (0, 10), (10, 10), "both", ("bus",))
+    low = [(0.0, 0, (20, 15)), (1.0, 1, (20, 5))]  # the bottom centre passes beside the line
+    mid = [(0.0, 0, (5, 12)), (1.0, 1, (5, 2))]  # the middle passes over it
+    assert [c["track_id"] for c in find_crossings({1: low, 2: low}, {"S_in": line}, {1: "bus", 2: "car"}, {1: mid, 2: mid})] == [1]
+
+
+def _summary(path, rows):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["track_id", "majority_class"])
+        w.writerows(rows)
+
+
+def test_tracks_removed_in_review_are_left_out_of_the_count(tmp_path):
+    tracks, ly = _setup(tmp_path)
+    _summary(tmp_path / "track_summary_corrected.csv", [[1, "car"]])  # the reviewer said 2 and 3 are not vehicles
+    rows = list(csv.DictReader(open(counting.run_counting(tracks, ly, interval_s=900))))
+    assert [(r["approach"], r["class"], r["count"]) for r in rows] == [("north", "car", "1")]
+    assert json.loads((tmp_path / "counting.run.json").read_text())["parameters"]["tracks_removed_in_review"] == 2
+
+
+def test_a_track_missing_from_the_summary_stops_the_count(tmp_path):
+    tracks, ly = _setup(tmp_path)
+    _summary(tmp_path / "track_summary.csv", [[1, "car"], [2, "truck"]])
+    with pytest.raises(ValueError, match="1 track.*no class"):
+        counting.run_counting(tracks, ly, interval_s=900)

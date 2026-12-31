@@ -122,6 +122,10 @@ Only the sources below supply input values. Every other number is measured from 
 | Idle fuel use by vehicle class | Kumar et al. 2015 (CSIR-CRRI); Sharma et al. 2019 (J. Cleaner Production 212:8-21) | CRRI values reported; Sharma citation verified, its values not yet read |
 | Fuel carbon factors | WRI/Shakti 2015 | Reported |
 | Speed- or VSP-based rates (phase 2) | IVE model and the Indian studies in EMISSION_SOURCES.md section 2 | Reported |
+| Delay per vehicle for the pre-SUMO scores | HCM 2000 delay model as given in NPTEL (IIT) Traffic Signal Design, lecture 35 (added 22 Dec 2026, user) | Formulas checked on the page; the manual itself not consulted |
+| SUMO vehicle sizes, gaps, accelerations | Kanagaraj and Treiber 2018, arXiv:1805.05076, Table 1 (added 22 Dec 2026, user) | Checked in the paper; no truck row |
+| Longest cycle, shortest green, pedestrian green | IRC 93-1985, pp. 21-22, 29 and 37 (added 31 Dec 2026, user) | Checked against the page images; later amendments not checked |
+| Zebra stripe size, only to check the road map | IRC 35:2015, Table A.4, p. 107 (added 31 Dec 2026, user) | Checked against the page image |
 | Air-quality context | Kerala PCB stations, CPCB portal | Context only, never calibration; not downloaded |
 | Background literature | The nine papers in the PPT | Background only, not a source of values |
 
@@ -129,7 +133,7 @@ Rules:
 1. Every value taken from the register carries its source, page or table, and status. A "reported" value is a working estimate, labelled "source not checked", until it is checked against the paper (T50).
 2. If a needed value is not in the register, it is a gap. Do not fill it from memory, a general web figure, another country's standard, SUMO's default models or the earlier report. State what is missing, propose candidate sources with citations, and the user decides. A source enters the register only with a dated entry.
 3. The earlier report and PPT numbers are not sources. The IISc ENVIS screenshot table is a copy of ARAI 2007 values and is not a source either; use it only as a CO₂ cross-check until the ARAI report itself is obtained.
-4. Gaps today: a delay formula for the pre-SUMO estimate (SP 41 has none; T28); CO, HC, NOx and PM idle and speed-based rates (O17); the local fuel mix (assumed per class); the signal design details that SP 41 refers to IRC 93.
+4. Gaps today: a delay formula for the pre-SUMO estimate (SP 41 has none; T28); CO, HC, NOx and PM idle and speed-based rates (O17); the local fuel mix (assumed per class).
 5. Proposed (O18): the emissions of both SUMO cases are computed by applying the same registered factors to SUMO's stop time and distance. SUMO's built-in model, if shown, is a labelled cross-check and not a source.
 
 ## 9. Success criteria
@@ -211,6 +215,6 @@ These are checks, not targets. No numeric thresholds have been set. Where a tole
 
 ## 14. References
 
-- IRC SP 41 (1994 edition, supplied by the guide; key pages checked against the page images, see IRC_SP41_extract.md). Still to verify for edition before citing: IRC 93 (traffic signals, including signal-timing design), IRC SP 43 (traffic management techniques for urban areas), IRC 106 (capacity of urban roads; check whether it gives mid-block capacity rather than signalised-approach capacity), IRC 70 (mixed traffic).
+- IRC SP 41 (1994 edition, supplied by the guide; key pages checked against the page images, see IRC_SP41_extract.md). IRC 93-1985 and IRC 35:2015 are registered (31 Dec 2026). Still to verify for edition before citing: IRC SP 43 (traffic management techniques for urban areas), IRC 106 (capacity of urban roads; check whether it gives mid-block capacity rather than signalised-approach capacity), IRC 70 (mixed traffic).
 - The nine literature entries in the PPT (Lin et al. 2015; Yavuz et al. 2024; Muktar et al. 2025; Khakimov et al. 2021; Nematichari et al. 2022; Liu et al. 2020; Anagnostopoulos et al. 2025; Salami et al. 2024; Butt et al. 2026). Author order for Salami et al. and the source of Butt et al. need checking.
 - Emission sources: see EMISSION_SOURCES.md. Registered sources (section 8.1): ARAI 2007 Table I (g/km for CO, HC, NOx, CO₂, PM) and its Annexure IV (idle g/min, not public); CSIR-CRRI idle fuel rates (Kumar et al. 2015); WRI/Shakti 2015 fuel CO₂ factors; the IVE model for speed and VSP bins. Most values there are as reported by a research run and not yet checked against the papers.

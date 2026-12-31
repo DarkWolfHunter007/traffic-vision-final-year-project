@@ -1,5 +1,8 @@
 # Field Data Guide: Pattom Intersection Study
 
+> **Replaced on 31 December 2026 by `outputs/Pattom_team_guide.pdf`** (four people, no measuring on the road, simple steps).
+> This older guide is for one person. It says the application cannot read the signals; it can now read South's lamps.
+
 **Purpose:** This guide tells you what data to collect on site. The data make the results of the application credible.
 **Writing style:** ASD-STE100 (Simplified Technical English) rules. Procedure sentences have 20 words or fewer. Other sentences have 25 words or fewer. See the note at the end of this guide.
 **Who uses this guide:** One person on site.

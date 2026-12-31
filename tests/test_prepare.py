@@ -127,3 +127,42 @@ def test_undistort_refuses_vfr(tmp_path):
                                    (64, 48), 0.1, 20, (7, 5), 25.0, "", "")
     with pytest.raises(ValueError, match="variable frame rate"):
         prepare.undistort_video(src, tmp_path / "x.mp4", lens, slot="test")
+
+
+@needs_ffmpeg
+def test_cfr_in_pieces_matches_one_go_and_carries_on_after_a_stop(tmp_path, monkeypatch):
+    # An irregular 7.3 s video whose brightness rises steadily, so a frame's place in time can be read back.
+    src = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:size=64x48:rate=30000/1001:duration=7.3",
+                    "-vf", "geq=lum='20+28*T':cb=128:cr=128,select='not(eq(mod(n,7),3))'", "-fps_mode", "vfr",
+                    "-c:v", "libx264", "-crf", "5", "-pix_fmt", "yuv420p", str(src)], check=True)
+    assert prepare.probe(src).is_vfr
+
+    def light(path):
+        cap, out = cv2.VideoCapture(str(path)), []
+        while (ok_im := cap.read())[0]:
+            out.append(float(ok_im[1].mean()))
+        return np.array(out)
+
+    prepare.to_cfr(src, tmp_path / "whole.mp4", 30.0, slot="test", crf=5)
+    real, runs = subprocess.run, []
+
+    def stops_in_the_third_piece(cmd, **kw):
+        if "-frames:v" in cmd:
+            runs.append(cmd)
+            if len(runs) == 3:
+                raise KeyboardInterrupt
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(prepare.subprocess, "run", stops_in_the_third_piece)
+    dst = tmp_path / "pieces.mp4"
+    with pytest.raises(KeyboardInterrupt):
+        prepare.to_cfr(src, dst, 30.0, slot="test", crf=5, piece_s=2.0)
+    assert not dst.exists() and len(list((tmp_path / "pieces.parts").glob("piece_*.mp4"))) == 2
+    prepare.to_cfr(src, dst, 30.0, slot="test", crf=5, piece_s=2.0)
+    assert len(runs) == 3 + 2  # the two finished pieces were not made again
+    a, b = light(tmp_path / "whole.mp4"), light(dst)
+    assert abs(len(a) - len(b)) <= 1 and not prepare.probe(dst).is_vfr
+    n = min(len(a), len(b))
+    assert np.abs(a[:n] - b[:n]).max() < 28 / 30 * 2 * 1.2 + 1  # never more than about two frames apart in time
+    assert not (tmp_path / "pieces.parts").exists()

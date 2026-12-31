@@ -52,7 +52,7 @@ The two tables differ for tractor-trailers (4.50 against 3.00). Which table the 
 - Minimum spacing between intersections: arterial 500 m, sub-arterial 300 m, collector 150 m; signals on arterials should preferably be linked (p. 81).
 
 ## 5. Cautions in the printed text
-- Section 7.6.3 (p. 78): "The minimum cycle length recommended is preferably 120 seconds being the maximum acceptable delay for drivers of vehicles and pedestrians." The sentence contradicts itself (minimum against maximum). Check IRC 93 before quoting.
+- Section 7.6.3 (p. 78): "The minimum cycle length recommended is preferably 120 seconds being the maximum acceptable delay for drivers of vehicles and pedestrians." The sentence contradicts itself (minimum against maximum). IRC 93-1985, clause 22.2 (p. 22), has the same sentence with "maximum", so it is a misprint here.
 - Section 7.6.1.3(iii) (p. 77): the right-turn formula is printed as (g × s) − (g × c) over (s − g); a flow term appears to be missing. Do not use without checking IRC 93 or another source.
 - Section 5.3.1 (p. 61) says the HCM-based method is in Appendix III; the contents page calls Appendix III capacity of unsignalised intersections. It applies to priority-controlled junctions, not signals.
 

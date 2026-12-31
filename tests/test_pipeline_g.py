@@ -205,3 +205,70 @@ def test_congestion_sensitivity_and_band_validation(tmp_path):
     f.write_text(yaml.safe_dump(bad))
     with pytest.raises(ValueError):
         congestion.load_formula(f)
+
+
+def test_mean_delay_over_counted_vehicles(run):
+    d = yaml.safe_load((run / "definitions.yaml").read_text())
+    d["approaches"]["north"]["counted_line"] = "N_in"
+    (run / "definitions.yaml").write_text(yaml.safe_dump(d))
+    with pytest.raises(ValueError, match="counting step"):
+        delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900)
+    header = ["time_s", "frame", "line_name", "track_id"]
+    _write_csv(run / "crossings.csv", header, [[35, 350, "N_out", 1]])
+    with pytest.raises(ValueError, match="no crossings"):
+        delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900)
+    # Five vehicles were counted, however many tracks the zone has; the 1000 s one belongs to the next interval.
+    _write_csv(run / "crossings.csv", header, [[t, 10 * t, "N_in", i] for i, t in enumerate((5, 14, 35, 40, 50, 1000))])
+    delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900)
+    total = sum(float(r["stopped_delay_s"]) for r in csv.DictReader(open(run / "vehicle_delay.csv")))
+    row = list(csv.DictReader(open(run / "stopped_delay.csv")))[0]
+    assert row["n_vehicles"] == "5"
+    assert float(row["mean_stopped_delay_s"]) == pytest.approx(total / 5, abs=1e-3)
+
+
+def test_short_last_interval_can_be_left_out(run):
+    delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900, signal_log=run / "signals.csv")
+    fields = ["slot", "interval_start_s", "interval_end_s", "line_name", "line_type", "approach", "movement", "class", "count", "value_type"]
+    _write_csv(run / "interval_counts.csv", fields, [["peak", a, b, "N_in", "entry", "north", "through", "car", 50, "measured"]
+                                                      for a, b in ((0.0, 900.0), (900.0, 960.0))])
+    cfg = {"pcu_table": "table_3_1", "class_to_pcu_row": {"car": "passenger_car"}, "volume_line_type": "entry",
+           "effective_green": "displayed_green", "approaches": {"north": {"width_m": 7.0, "signal_head": "N"}}}
+    for extra, want in (({}, 2), ({"min_interval_s": 900}, 1)):
+        (run / "indicators.yaml").write_text(yaml.safe_dump({**cfg, **extra}))
+        indicators.run_indicators(run, run / "indicators.yaml", run / "signals.csv")
+        assert len(list(csv.DictReader(open(run / "approach_indicators.csv")))) == want
+
+
+def test_same_basis_table_keeps_a_road_that_names_its_entry_line(run):
+    from pattom.report import same_basis_rows
+
+    delay.run_delay_queue(run / "tracks.csv", run / "definitions.yaml", 900, signal_log=run / "signals.csv")
+    fields = ["slot", "interval_start_s", "interval_end_s", "line_name", "line_type", "approach", "movement", "class", "count", "value_type"]
+    _write_csv(run / "interval_counts.csv", fields, [["peak", 0.0, 900.0, name, kind, "north", "through", "car", n, "measured"]
+                                                      for name, kind, n in (("N_in", "entry", 90), ("N_stop", "stop_line", 50), ("N_left", "stop_line", 7))])
+    (run / "congestion.yaml").write_text(yaml.safe_dump({"formula_version": "t", "approved": False, "indicators": [
+        {"column": "vc_ratio", "normalisation": "reference", "reference": 1.0, "weight": 1.0}]}))
+    cfg = {"pcu_table": "table_3_1", "class_to_pcu_row": {"car": "passenger_car"}, "volume_line_type": "entry",
+           "effective_green": "displayed_green"}
+    for lines, want in ((["N_in"], 57), (["N_in", "N_stop"], 50)):  # a stop line that is named still limits the count
+        (run / "indicators.yaml").write_text(yaml.safe_dump({**cfg, "approaches": {"north": {"width_m": 7.0, "signal_head": "N", "volume_lines": lines}}}))
+        rows, _ = same_basis_rows(run, run / "indicators.yaml", run / "signals.csv", run / "congestion.yaml")
+        assert [(r["approach"], r["vehicles"], float(r["volume_pcu_h"])) for r in rows] == [("north", want, want * 4.0)]
+
+
+def test_results_sheet_counts_each_period_and_warns_once_per_road(tmp_path, monkeypatch):
+    """A full hour has four periods per road; each row shows its own vehicles, not the hour's total."""
+    from pattom import congestion, indicators, report
+
+    counts = ["slot,interval_start_s,interval_end_s,line_name,line_type,approach,movement,class,count,value_type"]
+    counts += [f"s,{t},{t + 900},N_stop,stop_line,north,unknown,car,{n},measured" for t, n in ((0, 10), (900, 25))]
+    (tmp_path / "interval_counts.csv").write_text("\n".join(counts) + "\n")
+    (tmp_path / "crossings.csv").write_text("line_type,approach\n" + "exit,north\n" * 100)
+    monkeypatch.setattr(indicators, "load_config", lambda p: {"approaches": {"north": {}}})
+    monkeypatch.setattr(indicators, "build", lambda *a: [{"approach": "north", "interval_start_s": t, "interval_end_s": t + 900.0} for t in (0.0, 900.0)])
+    monkeypatch.setattr(congestion, "load_formula", lambda p: {})
+    monkeypatch.setattr(congestion, "compute", lambda rows, f: (rows, []))
+    rows, warn = report.same_basis_rows(tmp_path, tmp_path / "i.yaml", tmp_path / "s.csv", tmp_path / "c.yaml")
+    assert [r["vehicles"] for r in rows] == [10, 25]
+    assert len(warn) == 1 and "35 vehicles" in warn[0]
+    assert [report.period(r) for r in rows] == ["0 to 15 min", "15 to 30 min"]

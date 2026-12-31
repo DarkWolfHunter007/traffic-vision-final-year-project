@@ -22,6 +22,11 @@ def _path(value) -> Path:
     return p if p.is_absolute() else REPO_ROOT / p
 
 
+def _used(settings: dict | None) -> dict | None:
+    """Settings without those left unset: a run made before a setting existed has no such key, which means the same."""
+    return None if settings is None else {k: v for k, v in settings.items() if v is not None}
+
+
 def adopt_detections(inputs: dict, params: dict, sha: Callable[[Path], str] = sha256_file) -> tuple[dict[str, str] | None, str]:
     """(outputs, note) when the existing detections.csv can be reused, else (None, why not). Only the one-model modes."""
     mode = params.get("mode") or "one_model"
@@ -47,7 +52,7 @@ def adopt_detections(inputs: dict, params: dict, sha: Callable[[Path], str] = sh
             (prm.get("half") == cfg.half, "the half-precision setting differs"),
             (prm.get("class_map") == cfg.class_map, "the class mapping differs"),
             ((meta.get("tiling_settings") or {}).get("tiles", []) == (cfg.tiles or []), "the tile settings differ"),
-            ((meta.get("tiling_settings") or {}).get("slicing") == (tiling_settings(cfg) or {}).get("slicing"),
+            (_used((meta.get("tiling_settings") or {}).get("slicing")) == _used((tiling_settings(cfg) or {}).get("slicing")),
              "the slicing settings differ"),
         ]
         for ok, why in checks:

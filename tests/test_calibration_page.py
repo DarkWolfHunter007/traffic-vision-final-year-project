@@ -185,3 +185,14 @@ def test_sensitivity_is_repeatable_and_grows_far_from_the_points():
     assert a == b                                    # fixed seed
     s_near, s_far = (x["spread_m"] for x in a["samples"])
     assert s_near is not None and s_far is not None and s_far > s_near
+
+
+def test_saving_an_area_keeps_settings_made_in_the_file(files):
+    calib.save_ground({"mapping": mapping()})
+    f = files / "configs/definitions.yaml"
+    f.write_text("approaches:\n  north: {zone_px: [[0, 0], [1, 0], [1, 1]], signal_head: X, counted_line: N_in}\n", encoding="utf-8")
+    calib.save_zones({"approaches": {"north": {"zone_px": [[100, 100], [400, 100], [400, 500]],
+                                               "stop_point_px": [400, 500], "signal_head": "N"}}})
+    north = yaml.safe_load(f.read_text(encoding="utf-8"))["approaches"]["north"]
+    assert north["counted_line"] == "N_in"  # without it the mean delay is 2 to 3 times too small
+    assert north["signal_head"] == "N" and north["zone_px"][0] == [100.0, 100.0]

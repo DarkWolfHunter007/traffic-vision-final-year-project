@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from pattom import reuse
-from pattom.detection import DetectionConfig
+from pattom.detection import DetectionConfig, tiling_settings
 from pattom.runmeta import sha256_file
 
 
@@ -71,3 +71,18 @@ def test_changed_slicing_means_detect_again(setup):
                                    "process_fps": 15, "imgsz": 1280, "half": False, "slicing": slicing}))
     out, note = reuse.adopt_detections({"video": str(video)}, params(cfg))
     assert out is None and "slicing settings differ" in note
+
+
+def test_a_setting_that_is_not_used_does_not_stop_reuse(setup):
+    """Runs made before cut_edge_px existed have no such key; leaving it out means the same as not using it."""
+    video, cfg, run, meta = setup
+    slicing = {"region": [0, 0, 100, 100], "slice_px": [50, 50], "overlap": 0.2, "imgsz": 640, "merge": "nmm",
+               "match_metric": "ios", "match_threshold": 0.5, "class_aware": True}
+    base = {"weights": "models/w.pt", "class_map": {"car": "car"}, "confidence_threshold": 0.1, "process_fps": 15, "imgsz": 1280, "half": False}
+    cfg.write_text(yaml.safe_dump({**base, "slicing": slicing}))
+    now = tiling_settings(DetectionConfig.load(cfg))
+    old = {k: v for k, v in now["slicing"].items() if k != "cut_edge_px"}
+    for recorded, reused in ((old, True), ({**old, "cut_edge_px": None}, True), ({**old, "cut_edge_px": 4}, False)):
+        (run / "detections.run.json").write_text(json.dumps({**meta, "tiling_settings": {**now, "slicing": recorded}}), encoding="utf-8")
+        out, note = reuse.adopt_detections({"video": str(video)}, params(cfg))
+        assert (out is not None) == reused, note

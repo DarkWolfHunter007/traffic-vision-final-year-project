@@ -5,21 +5,28 @@
 rules: []                     # H: [{indicator: vc_ratio, op: '>', value: , problem: "north over capacity"}]
                               #    indicators: vc_ratio, mean_stopped_delay_s, max_queue_length_m, congestion_index, co2_g
 
-head_groups: {}               # I: signal head in signal_log.csv -> phase group, e.g. {N: NS, S: NS, E: EW, W: EW}
+head_groups: {}               # I: signal head in signal_log.csv -> phase group, e.g. {N: N, S: S, E: E, W: W}. Heads with different greens need their own group.
+existing_amber_from:          # I: a head with a measured amber, e.g. S. Heads whose lamps are not visible take its amber (assumption)
 
 alternatives: []              # I: signal-timing alternatives (timing within the existing geometry, D2)
 # - id: A1
 #   description:
 #   control: fixed            # fixed, actuated or adaptive
 #   problem_addressed:        # as written in a rule's "problem"
-#   plan: {cycle_s: , groups: {NS: {green_s: , amber_s: }, EW: {green_s: , amber_s: }}}
+#   stages:                 # in running order; a group in two stages running stays green through the change
+#     - {groups: [N], green_s: , amber_s: 0, all_red_s: 0}
+#     - {groups: [N, S], green_s: , amber_s: , all_red_s: }
+#     - {groups: [E], green_s: , amber_s: , all_red_s: }
+#     - {groups: [W], green_s: , amber_s: , all_red_s: }
+#                             # actuated: min_green_s and max_green_s in every stage, instead of green_s
 
 pre_sumo: {}                  # J: method O13
 #   approach_groups: {north: NS, east: EW}
 #   effective_green:          # displayed_green or green_plus_amber_minus_lost
-#   congestion_measure:       # max_vc or flow_weighted_vc
-#   volume_stat:              # mean or max
-#   delay_method: none        # no delay formula is registered yet (T28)
+#   congestion_measure:       # max_vc, flow_weighted_vc or mean_delay
+#   volume_stat:              # mean, max or per_interval (per_interval is needed to score an actuated plan fairly)
+#   delay_method:             # none or hcm2000 (register: hcm2000_nptel, approved 22 Dec 2026)
+#   analysis_period_h:        # length of one counting interval in hours, for hcm2000
 
 mce: {}                       # K: weights and scoring O13
 #   weights: {congestion: , emission: , safety: , cost: , land: }    # add up to 1

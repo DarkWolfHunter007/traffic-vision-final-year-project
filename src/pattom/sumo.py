@@ -6,7 +6,9 @@ Everything is built on this PC from the site data; nothing is downloaded.
   measurements (junction centre, the end of each approach, lanes, speed limit).
   netconvert builds the .net.xml.
 - Vehicle types: their parameters must be given (length, min gap, max speed,
-  accel, decel per class). SUMO's own defaults are not a registered source
+  accel, decel per class), or taken from the register with ``register_row`` (then
+  only max_speed_kmh is given, and SUMO's IDM car-following model is used, the one
+  the registered values were calibrated for). SUMO's own defaults are not a registered source
   (D15); any attribute left out falls back to SUMO's default, and the run notes
   list it so it can be calibrated (T33).
 - Demand: flows per route and interval from the counts. Arrival-line counts
@@ -14,9 +16,19 @@ Everything is built on this PC from the site data; nothing is downloaded.
   user's. Counts without a known movement are excluded or spread over the known
   movements of the approach, as the user chooses; the number is reported.
 - Signal plans: the existing plan (observed) and the MCE-selected alternative
-  only (D1). Fixed-time plans become static programmes; actuated ones use
+  only (D1). The inputs can be built for the existing case alone, to check the model before the
+  MCE has selected a plan; the selected case is added by building again. Fixed-time plans become static programmes; actuated ones use
   SUMO's gap-based actuated control with the alternative's min and max green.
   Adaptive control needs external control (TraCI) and is refused.
+- Traffic keeps left (netconvert --lefthand). The observed plan has greens that
+  overlap (North leads, South joins), so plans are timelines, not one group after
+  another (pattom.stages). Right-turners give way while the opposite approach is
+  also green; approaches listed in ``free_left`` turn left at any time, giving way.
+- A free left with its own lane beside the approach is given as ``slip_left`` ({to, width_m}): the leftmost lane, for
+  that turn only, with its own exit road beside the road it joins (the merge further on is not modelled).
+  Its vehicles are reported apart, as <approach>_free_left, because the signal does not hold them.
+- Lane-less traffic: with ``lateral_resolution_m`` SUMO's sublane model runs, so
+  two-wheelers can ride beside other vehicles; each type then needs ``width_m``.
 - Runs: the same pre-chosen seeds, warm-up and duration for both cases.
   Results are simulated values, kept apart from the video measurements.
 """
@@ -24,6 +36,7 @@ Everything is built on this PC from the site data; nothing is downloaded.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -35,6 +48,7 @@ from typing import Any
 
 import yaml
 
+from pattom.stages import actuated_phases, has_timeline, phases
 from pattom.tables import num, read_csv, require, write_csv, write_meta
 
 VTYPE_REQUIRED = ("length_m", "min_gap_m", "max_speed_kmh", "accel", "decel")
@@ -52,6 +66,30 @@ def sumo_tool(name: str) -> str:
 
 # --- network ----------------------------------------------------------------------
 
+def _opposite(spec: dict[str, Any], name: str) -> str:
+    """The approach most nearly straight across from this one."""
+    cx, cy = spec["centre_xy"]
+    unit = lambda a: (lambda x, y: (x / math.hypot(x, y), y / math.hypot(x, y)))(a["end_xy"][0] - cx, a["end_xy"][1] - cy)
+    ux, uy = unit(spec["approaches"][name])
+    return min((n for n in spec["approaches"] if n != name),
+               key=lambda n: (lambda v: v[0] * ux + v[1] * uy)(unit(spec["approaches"][n])))
+
+
+def _slip_exit(nodes: ET.Element, edges: ET.Element, centre: tuple[float, float], to: str, road: dict[str, Any], width: float) -> None:
+    """A one-lane road leaving beside ``to``, on the left of its outgoing traffic."""
+    if not road.get("width_out_m"):
+        raise ValueError(f"approach {to}: width_out_m is needed, to put the free-left exit beside it")
+    (cx, cy), (x, y) = centre, road["end_xy"]
+    d = math.hypot(x - cx, y - cy)
+    ux, uy = (x - cx) / d, (y - cy) / d
+    off = float(road["width_out_m"]) + width / 2 + 0.5
+    at = lambda along: (round(cx + ux * along - uy * off, 2), round(cy + uy * along + ux * off, 2))
+    end = at(d)
+    ET.SubElement(nodes, "node", id=f"end_{to}_slip", x=str(end[0]), y=str(end[1]), type="priority")
+    ET.SubElement(edges, "edge", id=f"out_{to}_slip", **{"from": "C"}, to=f"end_{to}_slip", numLanes="1", width=f"{width:.2f}",
+                  speed=f"{float(road['speed_kmh']) / 3.6:.3f}", shape=" ".join(f"{px},{py}" for px, py in (at(min(20.0, d / 2)), end)))
+
+
 def write_network(spec: dict[str, Any], out_dir: Path) -> Path:
     for k in ("centre_xy", "approaches"):
         if k not in spec:
@@ -60,6 +98,7 @@ def write_network(spec: dict[str, Any], out_dir: Path) -> Path:
     cx, cy = spec["centre_xy"]
     ET.SubElement(nodes, "node", id="C", x=str(cx), y=str(cy), type="traffic_light", tl="C")
     edges = ET.Element("edges")
+    slips: dict[str, tuple[str, int]] = {}
     for name, a in sorted(spec["approaches"].items()):
         for k in ("end_xy", "lanes_in", "lanes_out", "speed_kmh"):
             if k not in a:
@@ -67,39 +106,93 @@ def write_network(spec: dict[str, Any], out_dir: Path) -> Path:
         x, y = a["end_xy"]
         ET.SubElement(nodes, "node", id=f"end_{name}", x=str(x), y=str(y), type="priority")
         v = f"{float(a['speed_kmh']) / 3.6:.3f}"
-        ET.SubElement(edges, "edge", id=f"in_{name}", **{"from": f"end_{name}"}, to="C",
-                      numLanes=str(a["lanes_in"]), speed=v)
-        ET.SubElement(edges, "edge", id=f"out_{name}", **{"from": "C"}, to=f"end_{name}",
-                      numLanes=str(a["lanes_out"]), speed=v)
+        for way, ends in (("in", {"from": f"end_{name}", "to": "C"}), ("out", {"from": "C", "to": f"end_{name}"})):
+            attrs = {"id": f"{way}_{name}", **ends, "numLanes": str(a[f"lanes_{way}"]), "speed": v}
+            slip = a.get("slip_left") if way == "in" else None
+            if a.get(f"width_{way}_m"):  # measured carriageway width, shared by the lanes
+                attrs["width"] = f"{float(a[f'width_{way}_m']) / int(a[f'lanes_{way}']):.2f}"
+            if slip:
+                attrs["numLanes"] = str(int(a["lanes_in"]) + 1)
+            edge = ET.SubElement(edges, "edge", **attrs)
+            if slip:  # lane 0 is the kerb lane, which is on the left here
+                ET.SubElement(edge, "lane", index="0", width=f"{float(slip['width_m']):.2f}")
+                slips[name] = (slip["to"], int(a["lanes_in"]))
     out_dir.mkdir(parents=True, exist_ok=True)
+    net = out_dir / "pattom.net.xml"
+    con: list[str] = []
+    if slips:  # the other lanes of that approach make the other turns; every other approach is left to netconvert
+        cons = ET.Element("connections")
+        for name, (to, lanes) in sorted(slips.items()):
+            if to not in spec["approaches"] or to == name:
+                raise ValueError(f"approach {name}: slip_left goes to {to!r}, which is not another approach")
+            a, width = spec["approaches"][to], float(spec["approaches"][name]["slip_left"]["width_m"])
+            _slip_exit(nodes, edges, (cx, cy), to, a, width)
+            ET.SubElement(cons, "connection", **{"from": f"in_{name}"}, to=f"out_{to}_slip", fromLane="0", toLane="0")
+            for other in sorted(set(spec["approaches"]) - {name}):  # nobody else may use the free-left exit
+                ET.SubElement(cons, "delete", **{"from": f"in_{other}"}, to=f"out_{to}_slip")
+            across = _opposite(spec, name)
+            for other in sorted(set(spec["approaches"]) - {name, to}):
+                n_out = int(spec["approaches"][other]["lanes_out"])
+                for lane in range(1, lanes + 1) if other == across else [lanes]:  # the right turn leaves from the right lane
+                    ET.SubElement(cons, "connection", **{"from": f"in_{name}"}, to=f"out_{other}", fromLane=str(lane),
+                                  toLane=str(min(lane, n_out) - 1 if other == across else n_out - 1))
+        ET.ElementTree(cons).write(out_dir / "pattom.con.xml", encoding="utf-8", xml_declaration=True)
+        con = ["--connection-files", str(out_dir / "pattom.con.xml")]
     ET.ElementTree(nodes).write(out_dir / "pattom.nod.xml", encoding="utf-8", xml_declaration=True)
     ET.ElementTree(edges).write(out_dir / "pattom.edg.xml", encoding="utf-8", xml_declaration=True)
-    net = out_dir / "pattom.net.xml"
     subprocess.run([sumo_tool("netconvert"), "--node-files", str(out_dir / "pattom.nod.xml"),
-                    "--edge-files", str(out_dir / "pattom.edg.xml"), "--no-turnarounds", "true",
+                    "--edge-files", str(out_dir / "pattom.edg.xml"), *con, "--no-turnarounds", "true",
+                    "--lefthand", "true",
                     "--output-file", str(net), "--no-warnings", "true"], check=True, capture_output=True, text=True)
     return net
 
 
-def tl_links(net: Path) -> list[str]:
-    """Approach name of the incoming edge for each link index of the junction's signal."""
-    links: dict[int, str] = {}
+def tl_links(net: Path) -> list[dict[str, str]]:
+    """For each link index of the junction's signal: the approach it comes from, the one it goes to, and its turn."""
+    links: dict[int, dict[str, str]] = {}
     for c in ET.parse(net).getroot().iter("connection"):
         if c.get("tl") == "C":
-            links[int(c.get("linkIndex"))] = c.get("from").removeprefix("in_")
+            links[int(c.get("linkIndex"))] = {"from": c.get("from").removeprefix("in_"),
+                                              "to": c.get("to").removeprefix("out_"), "dir": c.get("dir").lower()}
     return [links[i] for i in range(len(links))]
 
 
-def tls_program(links: list[str], plan: dict[str, Any], control: str, approach_groups: dict[str, str],
-                phase_order: list[str], all_red_s: float, program_id: str, actuated: dict[str, Any] | None = None) -> ET.Element:
+def link_states(links: list[dict[str, str]], states: dict[str, str], approach_groups: dict[str, str],
+                free_left: list[str]) -> str:
+    """SUMO state string for one phase. G has right of way, g gives way, y amber, r red."""
+    opposite = {l["from"]: l["to"] for l in links if l["dir"] == "s"}
+    out = []
+    for l in links:
+        ch = states.get(approach_groups.get(l["from"], ""), "r")
+        if l["dir"] == "l" and l["from"] in free_left:
+            ch = "g"
+        elif ch == "G" and l["dir"] == "r" and states.get(approach_groups.get(opposite.get(l["from"], ""), ""), "r") != "r":
+            ch = "g"
+        out.append(ch)
+    return "".join(out)
+
+
+def tls_program(links: list[dict[str, str]], plan: dict[str, Any], control: str, approach_groups: dict[str, str],
+                phase_order: list[str], all_red_s: float, program_id: str, actuated: dict[str, Any] | None = None,
+                stages: list[dict[str, Any]] | None = None, compatible: list[list[str]] | None = None,
+                free_left: list[str] | None = None) -> ET.Element:
     if control == "adaptive":
         raise ValueError("adaptive control needs external control (TraCI); not supported by the static SUMO set-up")
     kind = "actuated" if control == "actuated" else "static"
     root = ET.Element("additional")
     tl = ET.SubElement(root, "tlLogic", id="C", type=kind, programID=program_id, offset="0")
+    free_left = free_left or []
+    timed = actuated_phases(stages) if kind == "actuated" and stages else \
+        phases(plan, compatible or []) if kind == "static" and has_timeline(plan) else None
+    if timed is not None:
+        for ph in timed:
+            attrs = {"duration": f"{ph['duration_s']:.1f}", "state": link_states(links, ph["states"], approach_groups, free_left)}
+            if "min_s" in ph:
+                attrs.update(minDur=f"{ph['min_s']:.1f}", maxDur=f"{ph['max_s']:.1f}")
+            ET.SubElement(tl, "phase", **attrs)
+        return root
     for group in phase_order:
-        on = {i for i, ap in enumerate(links) if approach_groups.get(ap) == group}
-        state = lambda ch: "".join(ch if i in on else "r" for i in range(len(links)))
+        state = lambda ch: link_states(links, {group: ch}, approach_groups, free_left)
         if kind == "static":
             g = plan["groups"][group]
             ET.SubElement(tl, "phase", duration=f"{float(g['green_s']):.1f}", state=state("G"))
@@ -113,7 +206,7 @@ def tls_program(links: list[str], plan: dict[str, Any], control: str, approach_g
                           maxDur=f"{float(a['max_green_s']):.1f}", state=state("G"))
             ET.SubElement(tl, "phase", duration=f"{float(a['amber_s']):.1f}", state=state("y"))
         if all_red_s > 0:
-            ET.SubElement(tl, "phase", duration=f"{all_red_s:.1f}", state="r" * len(links))
+            ET.SubElement(tl, "phase", duration=f"{all_red_s:.1f}", state=link_states(links, {}, approach_groups, free_left))
     return root
 
 
@@ -126,17 +219,19 @@ def movement_exits(lines_yaml: Path) -> dict[tuple[str, str], str]:
     return {(m["approach"], m["movement"]): approach_of[m["exit_line"]] for m in spec.get("movements") or []}
 
 
-def demand(counts_csv: Path, exits: dict[tuple[str, str], str], line_type: str, unknown: str) -> tuple[list[dict], dict]:
-    """Flows (veh/h) per interval, route and class; and what could not be routed."""
-    if line_type not in ("arrival", "stop_line"):
-        raise ValueError("demand_line_type must be arrival or stop_line")
+def demand(counts_csv: Path, exits: dict[tuple[str, str], str], line_type: str, unknown: str,
+           min_interval_s: float = 0.0) -> tuple[list[dict], dict]:
+    """Flows (veh/h) per interval, route and class; and what could not be routed. Intervals shorter than
+    min_interval_s (the last seconds of a recording) are left out."""
+    if line_type not in ("arrival", "stop_line", "entry"):
+        raise ValueError("demand_line_type must be arrival, stop_line or entry")
     if unknown not in ("exclude", "proportional"):
         raise ValueError("unknown_movement must be exclude or proportional")
     known, unknown_n = defaultdict(float), defaultdict(float)
     for r in read_csv(counts_csv):
-        if r["line_type"] != line_type:
+        if r["line_type"] != line_type or float(r["interval_end_s"]) - float(r["interval_start_s"]) < min_interval_s:
             continue
-        key = (float(r["interval_start_s"]), float(r["interval_end_s"]), r["approach"], r["class"])
+        key = (float(r["interval_start_s"]), float(r["interval_end_s"]), r["approach"], r["class"], r.get("line_name") or "")
         n = float(r["count"])
         dest = exits.get((r["approach"], r["movement"]))
         if dest:
@@ -145,21 +240,55 @@ def demand(counts_csv: Path, exits: dict[tuple[str, str], str], line_type: str, 
             unknown_n[key] += n
     report = {"unrouted_vehicles": sum(unknown_n.values()), "policy": unknown}
     if unknown == "proportional":
-        for (a, b, ap, cls), n in unknown_n.items():
-            share = {k: v for k, v in known.items() if k[:4] == (a, b, ap, cls)}
+        # Turning shares come from the vehicles followed right through the junction from the same line (a free-left
+        # lane has its own): the same class in the same interval, else the same class over the whole recording,
+        # else every class on that line.
+        seen = dict(known)
+        spread = 0.0
+        for (a, b, ap, cls, ln), n in unknown_n.items():
+            for same in (lambda k: k[:5] == (a, b, ap, cls, ln), lambda k: k[2:5] == (ap, cls, ln),
+                         lambda k: (k[2], k[4]) == (ap, ln)):
+                share: dict[str, float] = defaultdict(float)
+                for k, v in seen.items():
+                    if same(k):
+                        share[k[5]] += v
+                if share:
+                    break
             tot = sum(share.values())
             if not tot:
                 continue
-            for k, v in share.items():
-                known[k] += n * v / tot
-        report["spread_vehicles"] = sum(n for k, n in unknown_n.items()
-                                        if any(kk[:4] == k for kk in known))
+            spread += n
+            for dest, v in share.items():
+                known[(a, b, ap, cls, ln, dest)] += n * v / tot
+        report["spread_vehicles"] = spread
+    total: dict[tuple, float] = defaultdict(float)
+    for (a, b, ap, cls, _, dest), n in known.items():
+        total[(a, b, ap, cls, dest)] += n
     flows = [{"begin": a, "end": b, "from": ap, "to": dest, "class": cls, "veh_per_h": n * 3600.0 / (b - a)}
-             for (a, b, ap, cls, dest), n in sorted(known.items()) if n > 0]
+             for (a, b, ap, cls, dest), n in sorted(total.items()) if n > 0]
     return flows, report
 
 
-def write_routes(flows: list[dict], vtypes: dict[str, dict], path: Path) -> list[str]:
+def registered_vtypes(vtypes: dict[str, dict], register=None) -> dict[str, dict]:
+    """Fill the types that name a register_row from kt2018.vehicle_types; a value typed in the config wins."""
+    out = {}
+    for cls, v in vtypes.items():
+        if "register_row" not in v:
+            out[cls] = v
+            continue
+        from pattom.register import Register
+
+        register = register or Register.load()
+        row, entry = register.item("kt2018.vehicle_types", v["register_row"])
+        out[cls] = {**{k: row[k] for k in ("length_m", "width_m", "min_gap_m", "accel", "decel")},
+                    **{k: x for k, x in v.items() if k not in ("register_row", "extra")},
+                    "extra": {"carFollowModel": "IDM", "tau": row["headway_s"],
+                              "emergencyDecel": entry.extra["max_braking_decel"], **(v.get("extra") or {})}}
+    return out
+
+
+def write_routes(flows: list[dict], vtypes: dict[str, dict], path: Path, sublane: bool = False,
+                 slips: dict[str, str] | None = None) -> list[str]:
     root = ET.Element("routes")
     defaulted = []
     for cls, v in sorted(vtypes.items()):
@@ -168,6 +297,10 @@ def write_routes(flows: list[dict], vtypes: dict[str, dict], path: Path) -> list
             raise ValueError(f"vehicle type {cls}: missing {missing} (no SUMO default is used for these)")
         attrs = {"id": cls, "length": str(v["length_m"]), "minGap": str(v["min_gap_m"]),
                  "maxSpeed": f"{float(v['max_speed_kmh']) / 3.6:.3f}", "accel": str(v["accel"]), "decel": str(v["decel"])}
+        if sublane:
+            if not v.get("width_m"):
+                raise ValueError(f"vehicle type {cls}: width_m is needed with lateral_resolution_m")
+            attrs.update(width=str(v["width_m"]), latAlignment="arbitrary")
         for k, val in (v.get("extra") or {}).items():
             attrs[k] = str(val)
         defaulted.append(f"{cls}: SUMO default for {', '.join(a for a in ('sigma', 'tau', 'emergencyDecel', 'speedFactor') if a not in attrs)}")
@@ -175,14 +308,17 @@ def write_routes(flows: list[dict], vtypes: dict[str, dict], path: Path) -> list
     for i, f in enumerate(sorted(flows, key=lambda f: (f["begin"], f["from"], f["to"], f["class"]))):
         if f["class"] not in vtypes:
             raise ValueError(f"no vehicle type for class {f['class']!r}")
-        ET.SubElement(root, "flow", id=f"f{i}_{f['from']}_{f['to']}_{f['class']}", type=f["class"],
+        # lane-less traffic enters side by side, wherever there is room; SUMO's default is single file in mid-lane
+        side = {"departPosLat": "free"} if sublane else {}
+        to = f"out_{f['to']}" + ("_slip" if (slips or {}).get(f["from"]) == f["to"] else "")
+        ET.SubElement(root, "flow", id=f"f{i}_{f['from']}_{f['to']}_{f['class']}", type=f["class"], **side,
                       begin=f"{f['begin']:.1f}", end=f"{f['end']:.1f}", vehsPerHour=f"{f['veh_per_h']:.3f}",
-                      **{"from": f"in_{f['from']}"}, to=f"out_{f['to']}", departLane="best", departSpeed="max")
+                      **{"from": f"in_{f['from']}"}, to=to, departLane="best", departSpeed="max")
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
     return defaulted
 
 
-def build_inputs(counts_csv: Path, alternatives_json: Path, selected_json: Path, lines_yaml: Path,
+def build_inputs(counts_csv: Path, alternatives_json: Path, selected_json: Path | None, lines_yaml: Path,
                  network_yaml: Path, slot: str, params: dict[str, Any], out_dir: Path) -> Path:
     require(params, "approach_groups", "phase_order", "all_red_s", "demand_line_type", "unknown_movement",
             why="phase groups and order, the measured all-red time, and the demand choices")
@@ -191,17 +327,26 @@ def build_inputs(counts_csv: Path, alternatives_json: Path, selected_json: Path,
     net = write_network(spec, out_dir)
     links = tl_links(net)
     flows, report = demand(counts_csv, movement_exits(lines_yaml), params["demand_line_type"],
-                           params["unknown_movement"])
+                           params["unknown_movement"], float(params.get("min_interval_s") or 0))
     if not flows:
         raise ValueError("no routable flows: check movements in the counting lines and demand_line_type")
-    defaulted = write_routes(flows, spec["vtypes"], out_dir / "pattom.rou.xml")
+    lateral = params.get("lateral_resolution_m")
+    slips = {n: a["slip_left"]["to"] for n, a in spec["approaches"].items() if a.get("slip_left")}
+    defaulted = write_routes(flows, registered_vtypes(spec["vtypes"]), out_dir / "pattom.rou.xml", bool(lateral), slips)
+    free = set(params.get("free_left") or [])
+    if free - set(spec["approaches"]):
+        raise ValueError(f"free_left names approaches that are not in the network: {sorted(free - set(spec['approaches']))}")
+    if set(slips) - free:
+        raise ValueError(f"slip_left lanes of {sorted(set(slips) - free)} need the approach in free_left, or they would wait at red")
+    step = params.get("step_length_s")
     alts = json.loads(Path(alternatives_json).read_text(encoding="utf-8"))
-    sel = json.loads(Path(selected_json).read_text(encoding="utf-8"))["plan"]
-    cases = {"existing": alts["existing"], "selected": sel}
+    sel = json.loads(Path(selected_json).read_text(encoding="utf-8"))["plan"] if selected_json else None
+    cases = {"existing": alts["existing"], **({"selected": sel} if sel else {})}
     begin, end = min(f["begin"] for f in flows), max(f["end"] for f in flows)
     for case, alt in cases.items():
         prog = tls_program(links, alt.get("plan") or {}, alt["control"], params["approach_groups"], params["phase_order"],
-                           float(params["all_red_s"]), case, alt.get("actuated"))
+                           float(params["all_red_s"]), case, alt.get("actuated"), alt.get("stages"),
+                           params.get("compatible_groups"), params.get("free_left"))
         ET.ElementTree(prog).write(out_dir / f"tls_{case}.add.xml", encoding="utf-8", xml_declaration=True)
         cfg = ET.Element("configuration")
         inp = ET.SubElement(cfg, "input")
@@ -211,15 +356,19 @@ def build_inputs(counts_csv: Path, alternatives_json: Path, selected_json: Path,
         t = ET.SubElement(cfg, "time")
         ET.SubElement(t, "begin", value=f"{begin:.0f}")
         ET.SubElement(t, "end", value=f"{end:.0f}")
+        if step:
+            ET.SubElement(t, "step-length", value=str(step))
+        if lateral:
+            ET.SubElement(ET.SubElement(cfg, "processing"), "lateral-resolution", value=str(lateral))
         ET.ElementTree(cfg).write(out_dir / f"{case}.sumocfg", encoding="utf-8", xml_declaration=True)
-    manifest = {"slot": slot, "cases": {c: f"{c}.sumocfg" for c in cases}, "selected": sel["id"],
+    manifest = {"slot": slot, "cases": {c: f"{c}.sumocfg" for c in cases}, "selected": sel["id"] if sel else None, "slip_left": slips,
                 "begin_s": begin, "end_s": end, "links": links, "demand": report, "vtype_defaults": defaulted,
                 "flows": len(flows), "note": "Simulated set-up built from site data; nothing downloaded."}
     out = out_dir / "sumo_inputs.json"
     out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     write_meta(out_dir / "sumo_inputs.run.json", "L.sumo_inputs", slot,
-               {"interval_counts": counts_csv, "alternatives": alternatives_json, "selected": selected_json,
-                "lines": lines_yaml, "network": network_yaml}, params)
+               {"interval_counts": counts_csv, "alternatives": alternatives_json,
+                **({"selected": selected_json} if selected_json else {}), "lines": lines_yaml, "network": network_yaml}, params)
     return out
 
 
@@ -227,25 +376,31 @@ def build_inputs(counts_csv: Path, alternatives_json: Path, selected_json: Path,
 
 RESULT_FIELDS = ["case", "seed", "vehicles", "mean_waiting_s", "mean_travel_time_s", "mean_time_loss_s", "mean_stops",
                  "throughput", "max_queue_m", "mean_queue_m", "waiting_s_by_type", "value_type"]
+APPROACH_FIELDS = ["case", "seed", "approach", "vehicles", "mean_waiting_s", "mean_travel_time_s", "mean_time_loss_s",
+                   "mean_stops", "max_queue_m", "value_type"]
 
 
 def _tripinfo(path: Path, warmup: float) -> list[dict[str, Any]]:
-    return [{k: t.get(k) for k in ("vType", "depart", "duration", "waitingTime", "waitingCount", "timeLoss", "routeLength")}
+    return [{k: t.get(k) for k in ("vType", "depart", "duration", "waitingTime", "waitingCount", "timeLoss", "routeLength", "departLane", "arrivalLane")}
             for t in ET.parse(path).getroot().iter("tripinfo") if float(t.get("depart")) >= warmup]
 
 
-def _queues(path: Path, warmup: float) -> tuple[float, float]:
-    lengths = []
-    for step in ET.parse(path).getroot().iter("data"):
-        if float(step.get("timestep")) < warmup:
+def _queues(path: Path, warmup: float) -> dict[str, list[float]]:
+    """Queue length of each approach at every step, taken as its longest lane queue."""
+    out: dict[str, list[float]] = defaultdict(list)
+    for _, step in ET.iterparse(path):
+        if step.tag != "data":
             continue
-        total = defaultdict(float)
-        for lane in step.iter("lane"):
-            if lane.get("id", "").startswith("in_"):
-                total[lane.get("id").rsplit("_", 1)[0]] = max(total[lane.get("id").rsplit("_", 1)[0]],
-                                                              float(lane.get("queueing_length") or 0))
-        lengths.extend(total.values())
-    return (max(lengths), mean(lengths)) if lengths else (0.0, 0.0)
+        if float(step.get("timestep")) >= warmup:
+            total: dict[str, float] = defaultdict(float)
+            for lane in step.iter("lane"):
+                if lane.get("id", "").startswith("in_"):
+                    ap = lane.get("id").removeprefix("in_").rsplit("_", 1)[0]
+                    total[ap] = max(total[ap], float(lane.get("queueing_length") or 0))
+            for ap, q in total.items():
+                out[ap].append(q)
+        step.clear()
+    return out
 
 
 def run_cases(inputs_json: Path, slot: str, params: dict[str, Any], out_dir: Path, log=print) -> Path:
@@ -257,7 +412,7 @@ def run_cases(inputs_json: Path, slot: str, params: dict[str, Any], out_dir: Pat
     sumo = sumo_tool("sumo")
     warm = float(params["warmup_s"])
     base = Path(inputs_json).parent
-    rows = []
+    rows, by_approach = [], []
     for case, cfg in info["cases"].items():
         for seed in seeds:
             tag = f"{case}_seed{seed}"
@@ -270,13 +425,27 @@ def run_cases(inputs_json: Path, slot: str, params: dict[str, Any], out_dir: Pat
             by_type = defaultdict(float)
             for t in trips:
                 by_type[t["vType"]] += float(t["waitingTime"])
-            qmax, qmean = _queues(queue, warm)
-            avg = lambda k: round(mean(float(t[k]) for t in trips), 3) if trips else ""
+            queues = _queues(queue, warm)
+            every = [q for qs in queues.values() for q in qs]
+            qmax, qmean = (max(every), mean(every)) if every else (0.0, 0.0)
+            avg = lambda k, ts=trips: round(mean(float(t[k]) for t in ts), 3) if ts else ""
+            slips = info.get("slip_left") or {}
+            origin: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for t in trips:
+                ap = t["departLane"].removeprefix("in_").rsplit("_", 1)[0]
+                free = ap in slips and t["arrivalLane"].startswith(f"out_{slips[ap]}_slip_")
+                origin[f"{ap}_free_left" if free else ap].append(t)
+            for ap, mine in sorted(origin.items()):
+                by_approach.append({"case": case, "seed": seed, "approach": ap, "vehicles": len(mine),
+                                    "mean_waiting_s": avg("waitingTime", mine), "mean_travel_time_s": avg("duration", mine),
+                                    "mean_time_loss_s": avg("timeLoss", mine), "mean_stops": avg("waitingCount", mine),
+                                    "max_queue_m": round(max(queues[ap]), 2) if queues.get(ap) else "", "value_type": "simulated"})
             rows.append({"case": case, "seed": seed, "vehicles": len(trips), "mean_waiting_s": avg("waitingTime"),
                          "mean_travel_time_s": avg("duration"), "mean_time_loss_s": avg("timeLoss"),
                          "mean_stops": avg("waitingCount"), "throughput": len(trips), "max_queue_m": round(qmax, 2),
                          "mean_queue_m": round(qmean, 2), "waiting_s_by_type": json.dumps(dict(by_type)),
                          "value_type": "simulated"})
+    write_csv(out_dir / "sumo_by_approach.csv", APPROACH_FIELDS, by_approach)
     out = write_csv(out_dir / "sumo_results.csv", RESULT_FIELDS, rows)
     write_meta(out_dir / "sumo_results.run.json", "L.sumo_run", slot, {"sumo_inputs": inputs_json}, params,
                notes="Simulated values; not measurements and never used in the MCE (D1).")

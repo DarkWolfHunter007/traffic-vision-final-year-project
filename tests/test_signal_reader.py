@@ -105,7 +105,7 @@ def test_sequence_green_follows_two_other_heads():
 def test_config_checks(tmp_path):
     p = tmp_path / "r.yaml"
     p.write_text(yaml.safe_dump({"heads": {"S": {"source": "camera"}}}))
-    with pytest.raises(ValueError, match="lamps, traffic or sequence"):
+    with pytest.raises(ValueError, match="lamps, traffic, sequence or fixed_cycle"):
         sr.ReaderConfig.load(p)
     p.write_text(yaml.safe_dump({"heads": {"S": {"source": "lamps", "lamps": {"red": [1, 1, 5, 5], "green": [1, 6, 5, 9]}}}}))
     with pytest.raises(ValueError, match="head_box"):
@@ -163,7 +163,7 @@ def _make_video(path, seconds, plan, size=(64, 48), fps=10, shift_at=35, shift=(
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_whole_run_on_a_small_video(tmp_path):
+def test_whole_run_on_a_small_video(tmp_path, monkeypatch):
     video = tmp_path / "clip.mp4"
     plan = [(0, "red"), (10, "green"), (20, "red"), (40, "green"), (50, "red"), (70, "green")]
     _make_video(video, 75, plan)
@@ -204,6 +204,18 @@ def test_whole_run_on_a_small_video(tmp_path):
     rows = sr.compare_logs(out, manual)
     assert all(r["auto_s"] is not None and abs(r["difference_s"]) <= 0.8 for r in rows)
 
+    # a second run reuses the lamp readings, and reads the video again once a lamp box changes
+    first = out.read_bytes()
+
+    def no_decode(*args):
+        raise AssertionError("the video was decoded again")
+
+    monkeypatch.setattr(sr, "sample_heads", no_decode)
+    assert sr.run_signal_reader(video, run_dir, cfg).read_bytes() == first
+    cfg.write_text(cfg.read_text().replace("sway_px: 3", "sway_px: 2"))
+    with pytest.raises(AssertionError, match="decoded again"):
+        sr.run_signal_reader(video, run_dir, cfg)
+
 
 def test_graph_signal_reader_feeds_later_boxes():
     t = NODE_TYPES["signal_reader"]
@@ -233,3 +245,76 @@ def test_find_lamps_from_a_short_hand_log(tmp_path):
     red, green = found["S"]["red"], found["S"]["green"]
     assert red[0] <= 8 and red[2] >= 16 and red[1] <= 8 and red[3] >= 16 and red[3] <= 24
     assert green[1] >= 16 and green[3] >= 32
+
+
+def _fixed_case(cycle=100.0, wobble=0.0):
+    """Ten cycles: S green 0-30, amber 30-34; E 34-60 with amber to 64; N from 64 until S's red. Every vehicle
+    crosses 2 s after its lamp allows it. The video starts 20 s before the second green of S."""
+    s_log = [(0.0, "red")]
+    for k in range(10):
+        g = 20.0 + k * cycle + (wobble if k == 5 else 0)
+        s_log += [(g, "green"), (g + 30, "amber"), (g + 34, "red")]
+    rng = np.random.default_rng(3)
+
+    def stream(start, length, vehicles):
+        t = [20.0 + k * cycle + start + 2 + x for k in range(-1, 10) for x in rng.uniform(0, length, vehicles)]
+        return [x for x in t if 0 < x < 1010]
+
+    times = {"S_in": stream(0, 32, 50), "E_in": stream(34, 27, 40), "N_in": stream(64, 68, 95)}
+    base = {"source": "fixed_cycle", "cycle_from": "S", "cycle_line": "S_in", "max_cycle_misfit_s": 0.5}
+    heads = {"E": {**base, "line": "E_in", "ends_when_starts": "N"}, "N": {**base, "line": "N_in", "ends_with": "S"}}
+    return heads, {"S": s_log}, times
+
+
+def test_fixed_cycle_heads_are_read_from_all_cycles_together():
+    heads, log, times = _fixed_case()
+    got, notes = sr.fixed_cycle_greens(heads, log, times, 1010.0)
+    assert notes["E"]["start_phase_s"] == pytest.approx(34, abs=0.6)
+    assert notes["N"]["start_phase_s"] == pytest.approx(64, abs=0.6)
+    assert notes["E"]["green_s"] == pytest.approx(26, abs=0.9)   # until N starts, less the amber
+    assert notes["N"]["green_s"] == pytest.approx(66, abs=0.6)   # runs into S's green and ends with it
+    assert notes["N"]["start_phase_sd_s"] < 0.6
+    assert got["N"][0] == (0.0, "green") and got["E"][0] == (0.0, "red")  # the state in which the video starts
+    assert [s for _, s in got["E"][1:4]] == ["green", "amber", "red"]
+
+
+def test_fixed_cycle_refuses_a_signal_that_is_not_constant():
+    heads, log, times = _fixed_case(wobble=4.0)
+    with pytest.raises(ValueError, match="not constant"):
+        sr.fixed_cycle_greens(heads, log, times, 1010.0)
+
+
+def test_a_green_already_on_at_the_start_is_not_a_change(tmp_path, monkeypatch):
+    rec = {"scores": {"green": np.r_[np.full(50, 9.0), np.zeros(100), np.full(50, 9.0)], "red": np.r_[np.zeros(50), np.full(100, 9.0), np.zeros(50)]},
+           "dx": [0], "dy": [0], "match": [1.0]}
+    monkeypatch.setattr(sr, "lamp_samples", lambda *a: {"S": rec})
+    cfg = sr.ReaderConfig(5.0, 1.0, 1.5, 0.5, {"S": {"source": "lamps", "head_box": [0, 0, 9, 9], "lamps": {}}}, 3, 9)
+    log, _ = sr.read_signals(tmp_path / "v.mp4", None, cfg, 40.0)
+    assert [s for _, s in log["S"]] == ["red", "green"] and log["S"][0][0] > 0
+
+
+def test_saved_lamp_readings_are_not_used_after_the_reading_code_changed(tmp_path, monkeypatch):
+    video, store, reads = tmp_path / "v.mp4", tmp_path / "lamp_samples.json", []
+    video.write_bytes(b"video")
+    heads = {"S": {"source": "lamps", "head_box": [0, 0, 9, 9], "lamps": {"red": [1, 1, 3, 3]}}}
+    cfg = sr.ReaderConfig(5.0, 1.0, 1.5, 0.5, heads, 3, 9)
+
+    def sample(*args):
+        reads.append(1)
+        return {"S": {"scores": {"red": np.array([1.0, 2.0], np.float32)}, "dx": [0, 0], "dy": [0, 0], "match": [1.0, 1.0]}}
+
+    monkeypatch.setattr(sr, "sample_heads", sample)
+    for _ in range(2):
+        sr.lamp_samples(video, heads, cfg, store)
+    assert len(reads) == 1
+    monkeypatch.setattr(sr, "LAMP_CODE", "another version")
+    sr.lamp_samples(video, heads, cfg, store)
+    assert len(reads) == 2
+
+
+def test_smoothing_gives_the_same_answer_every_run():
+    """A tied vote keeps the sample's own state; a set would pick one at random from run to run."""
+    for k in range(40):
+        a, b = f"first{k}", f"second{k}"
+        assert sr.smooth([a, b], 3) == [a, b]
+    assert sr.smooth(["red", None, "green"], 3) == ["red", "red", "green"]

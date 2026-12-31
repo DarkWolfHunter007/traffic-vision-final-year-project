@@ -548,7 +548,7 @@ function suggestName() {
 function renderLines() {
   const lt = $("#lineTable");
   lt.innerHTML = lines.length ? `<tr><th>Name</th><th>Road</th><th>Counts</th><th></th></tr>` : "";
-  const typeName = { arrival: "arrival", stop_line: "stop line", exit: "exit" };
+  const typeName = { arrival: "arrival", stop_line: "stop line", entry: "junction entry", exit: "exit" };
   lines.forEach((l, i) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td><b>${esc(l.name)}</b><div class="small muted">${typeName[l.type] || esc(l.type)}</div></td><td>${esc(l.approach)}</td><td>${l.direction === "both" ? "both ways" : "one way →"}</td>

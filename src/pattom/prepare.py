@@ -7,6 +7,7 @@ record next to it, and checks the original's SHA-256 before and after.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
@@ -96,18 +97,85 @@ def probe(path: Path, vfr_tolerance: float = 0.05) -> VideoProbe:
     )
 
 
-def to_cfr(src: Path, dst: Path, fps: float, slot: str, crf: int = 18) -> RunMetadata:
-    """Write a constant-frame-rate copy of src (FR-03). Audio is dropped."""
+ENCODERS = {
+    "libx264": lambda q: ["-c:v", "libx264", "-crf", str(q), "-preset", "medium"],
+    # The graphics card's encoder: much faster and light on memory, for long recordings.
+    "h264_nvenc": lambda q: ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(q), "-b:v", "0"],
+}
+
+# Near-lossless for both, and about the same file size (5 s of the Pattom video: 22.6 MB and 22.0 MB).
+QUALITY = {"libx264": 18, "h264_nvenc": 23}
+
+
+def _count_frames(ffprobe: str, video: Path) -> int:
+    r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
+                        "-of", "csv=p=0", str(video)], capture_output=True, text=True, check=True)
+    return int(r.stdout.strip().strip(",") or 0)
+
+
+def _cfr_in_pieces(ffmpeg: str, src: Path, dst: Path, fps: float, video_args: list[str], piece_s: float,
+                   duration_s: float, key: dict) -> int:
+    """Convert piece by piece, then join without re-encoding. Finished pieces are kept if the run is stopped.
+
+    Every piece starts on the same frame grid (piece number x piece_s), so no drift builds up; at a join the frame
+    shown can differ by one source frame from a conversion made in one go. Returns how many pieces were reused."""
+    ffprobe = _require("ffprobe")
+    frames = round(piece_s * fps)
+    if frames < 1 or abs(frames - piece_s * fps) > 1e-6:
+        raise ValueError("piece_s must hold a whole number of frames")
+    parts = dst.parent / f"{dst.stem}.parts"
+    parts.mkdir(exist_ok=True)
+    note, key = parts / "key.json", json.loads(json.dumps(key))
+    if not note.exists() or json.loads(note.read_text(encoding="utf-8")) != key:
+        for old in parts.glob("piece_*.mp4"):
+            old.unlink()
+        note.write_text(json.dumps(key), encoding="utf-8")
+    n = max(1, math.ceil(round(duration_s * fps) / frames))
+    files, reused = [parts / f"piece_{k:04d}.mp4" for k in range(n)], 0
+    for k, piece in enumerate(files):
+        if piece.exists():
+            reused += 1
+            continue
+        tmp = parts / "unfinished.mp4"
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-threads", "4", "-ss", f"{k * piece_s:.6f}", "-i", str(src),
+                        "-fps_mode", "cfr", "-r", str(fps), "-frames:v", str(frames), *video_args, str(tmp)], check=True)
+        got = _count_frames(ffprobe, tmp)
+        if got != frames and k < n - 1:
+            raise RuntimeError(f"piece {k + 1} of {n} has {got} frames, expected {frames}")
+        tmp.replace(piece)
+        print(f"cfr: piece {k + 1}/{n} done", flush=True)
+    listing = parts / "pieces.txt"
+    listing.write_text("".join(f"file '{p.name}'\n" for p in files), encoding="utf-8")
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+                    str(dst)], check=True)
+    if _count_frames(ffprobe, dst) != sum(_count_frames(ffprobe, p) for p in files):
+        raise RuntimeError(f"joining the pieces lost frames; the pieces are kept in {parts}")
+    for p in [*files, listing, note]:
+        p.unlink()
+    parts.rmdir()
+    return reused
+
+
+def to_cfr(src: Path, dst: Path, fps: float, slot: str, crf: int | None = None, encoder: str = "libx264",
+           piece_s: float | None = None) -> RunMetadata:
+    """Write a constant-frame-rate copy of src (FR-03). Audio is dropped.
+
+    With piece_s the copy is made in pieces of that length, so a stopped run carries on from the last finished one."""
+    if encoder not in ENCODERS:
+        raise ValueError(f"encoder must be one of {sorted(ENCODERS)}")
+    crf = QUALITY[encoder] if crf is None else crf
     _guard_output(src, dst)
     ffmpeg = _require("ffmpeg")
     before = sha256_file(src)
     src_probe = probe(src)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [ffmpeg, "-v", "error", "-y", "-i", str(src), "-fps_mode", "cfr", "-r", str(fps),
-         "-c:v", "libx264", "-crf", str(crf), "-preset", "medium", "-pix_fmt", "yuv420p", "-an", str(dst)],
-        check=True,
-    )
+    video_args = [*ENCODERS[encoder](crf), "-pix_fmt", "yuv420p", "-an"]
+    if piece_s:
+        _cfr_in_pieces(ffmpeg, src, dst, fps, video_args, piece_s, src_probe.duration_s,
+                       {"source_sha256": before, "fps": fps, "video_args": video_args, "piece_s": piece_s})
+    else:
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(src), "-fps_mode", "cfr", "-r", str(fps),
+                        *video_args, str(dst)], check=True)
     if sha256_file(src) != before:
         raise RuntimeError(f"original changed during conversion: {src}")
     out = probe(dst)
@@ -119,7 +187,7 @@ def to_cfr(src: Path, dst: Path, fps: float, slot: str, crf: int = 18) -> RunMet
         fps=fps,
         width=out.width,
         height=out.height,
-        parameters={"source_file": str(src), "source_sha256": before, "crf": crf,
+        parameters={"source_file": str(src), "source_sha256": before, "crf": crf, "encoder": encoder, "piece_s": piece_s,
                     "source_probe": asdict(src_probe), "output_is_vfr": out.is_vfr},
     )
     meta.write(dst.with_suffix(".run.json"))

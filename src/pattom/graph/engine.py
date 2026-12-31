@@ -48,23 +48,24 @@ STAGE_SOURCES: dict[str, tuple[str, ...]] = {
     "congestion": ("congestion.py", "runmeta.py"),
     "results_report": ("report.py", "indicators.py", "congestion.py", "capacity.py", "register.py"),
     "problems": ("analysis.py", "tables.py", "runmeta.py"),
-    "alternatives": ("alternatives.py", "signals.py", "capacity.py", "tables.py", "register.py"),
-    "pre_sumo": ("alternatives.py", "capacity.py", "tables.py", "register.py"),
+    "alternatives": ("alternatives.py", "stages.py", "signals.py", "capacity.py", "tables.py", "register.py"),
+    "pre_sumo": ("alternatives.py", "stages.py", "capacity.py", "tables.py", "register.py"),
     "mce": ("alternatives.py", "tables.py"),
-    "sumo_inputs": ("sumo.py", "tables.py"),
+    "sumo_inputs": ("sumo.py", "stages.py", "tables.py", "register.py"),
     "sumo_run": ("sumo.py", "tables.py"),
     "comparison": ("sumo.py", "tables.py", "register.py"),
 }
-USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "comparison", "results_report"}
+USES_REGISTER = {"emissions", "indicators", "alternatives", "pre_sumo", "sumo_inputs", "comparison", "results_report"}
 
 # Files a stage reads from its input's folder besides the input itself.
 IMPLICIT_INPUTS: dict[str, tuple[str, ...]] = {
     "count": ("track_summary.csv", "track_summary_corrected.csv"),
     "signal_reader": ("crossings.csv",),
-    "delay_queue": ("track_summary.csv", "track_summary_corrected.csv"),
+    "delay_queue": ("track_summary.csv", "track_summary_corrected.csv", "crossings.csv"),
     "emissions": ("vehicle_delay.csv",),
     "indicators": ("stopped_delay.csv", "queue.csv", "interval_counts.csv"),
     "comparison": ("stopped_delay.csv", "queue.csv"),
+    "pre_sumo": ("emissions.csv",),
 }
 
 _SHA_MEMO: dict[tuple[str, int, int], str] = {}
@@ -156,6 +157,12 @@ def validate_graph(spec: dict[str, Any]) -> list[str]:
             raise GraphError(f"Input {dst}.{dst_port} has more than one incoming edge")
         fed.add((dst, dst_port))
         deps[dst].add(src)
+
+    # Delay reads crossings.csv, which counting writes beside the tracks. No wire shows it, so the order is set here.
+    counts = {n for n, node in nodes.items() if node["type"] == "count"}
+    for node_id, node in nodes.items():
+        if node["type"] == "delay_queue":
+            deps[node_id] |= counts
 
     for node_id, node in nodes.items():
         for port in NODE_TYPES[node["type"]].inputs:
