@@ -19,9 +19,11 @@ frame; counting, delay and everything else happen later from tracks.
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -29,6 +31,7 @@ import cv2
 import numpy as np
 import yaml
 
+from pattom import boxes as _boxes
 from pattom.boxes import greedy_merge, nms
 from pattom.paths import MODELS, REPO_ROOT, RUNS
 from pattom.runmeta import RunMetadata, sha256_file
@@ -86,6 +89,17 @@ class DetectionConfig:
 
 
 SLICING_KEYS = ("region", "slice_px", "overlap", "imgsz", "merge", "match_metric", "match_threshold", "class_aware")
+# Optional: drop a slice's boxes that end within this many pixels of a slice edge inside the picture. They are cut
+# vehicles; the next slice or the full frame sees them whole, so "nms" with "iou" can be used and bikes riding close
+# together are not joined into one box.
+CUT_EDGE = "cut_edge_px"
+
+
+def cut_by_slice(box: np.ndarray, sl: list[int], image_wh: tuple[int, int], px: float) -> bool:
+    x1, y1, x2, y2 = sl
+    w, h = image_wh
+    return bool((x1 > 0 and box[0] < x1 + px) or (y1 > 0 and box[1] < y1 + px)
+                or (x2 < w and box[2] > x2 - px) or (y2 < h and box[3] > y2 - px))
 
 
 def check_slicing(s: dict[str, Any], path: Path | str = "detection config") -> None:
@@ -106,6 +120,8 @@ def check_slicing(s: dict[str, Any], path: Path | str = "detection config") -> N
         raise ValueError(f"{path}: slicing match_metric must be iou or ios: {s['match_metric']!r}")
     if not 0 < float(s["match_threshold"]) < 1:
         raise ValueError(f"{path}: slicing match_threshold must be between 0 and 1: {s['match_threshold']}")
+    if s.get(CUT_EDGE) is not None and not 0 < float(s[CUT_EDGE]) < min(sz) / 2:
+        raise ValueError(f"{path}: slicing {CUT_EDGE} must be above 0 and well inside a slice: {s[CUT_EDGE]}")
 
 
 def slice_boxes(region: list[int], slice_px: list[int], overlap: float) -> list[list[int]]:
@@ -178,7 +194,11 @@ def detect_frame(image: np.ndarray, cfg: DetectionConfig, detector: Detector,
     for i, (x1, y1, x2, y2) in enumerate(sl):
         crop = image[y1:y2, x1:x2]
         for xyxy, conf, label in detector.predict(crop, int(cfg.slicing["imgsz"])):
-            boxes.append(np.asarray(xyxy, float) + [x1, y1, x1, y1])
+            box = np.asarray(xyxy, float) + [x1, y1, x1, y1]
+            if cfg.slicing.get(CUT_EDGE) and cut_by_slice(box, [x1, y1, x2, y2], image.shape[1::-1],
+                                                          float(cfg.slicing[CUT_EDGE])):
+                continue
+            boxes.append(box)
             scores.append(conf); labels.append(label); passes.append(f"slice{i}")
     if not boxes:
         return []
@@ -204,7 +224,8 @@ def tiling_settings(cfg: DetectionConfig) -> dict[str, Any] | None:
         return None
     out: dict[str, Any] = {"tiles": cfg.tiles, "tile_imgsz": cfg.tile_imgsz, "merge_iou": cfg.merge_iou}
     if cfg.slicing:
-        out["slicing"] = {**{k: cfg.slicing[k] for k in SLICING_KEYS}, "slices": cfg.slices()}
+        out["slicing"] = {**{k: cfg.slicing[k] for k in SLICING_KEYS}, CUT_EDGE: cfg.slicing.get(CUT_EDGE),
+                          "slices": cfg.slices()}
     return out
 
 
@@ -294,11 +315,50 @@ def draw_slices(video: Path, cfg: DetectionConfig, at_s: float, out: Path, lines
     return out
 
 
+# The code that makes the boxes. A stopped run is not carried on by another version of it.
+DETECTION_CODE = hashlib.sha256("".join(Path(f).read_text(encoding="utf-8") for f in (__file__, _boxes.__file__)).encode("utf-8")).hexdigest()[:16]
+
+
+class Partial:
+    """An unfinished run on disk, so that a stopped run carries on where it was.
+
+    Rows go to detections.partial.csv. Every ``every_s`` seconds the position is saved beside it, and only rows
+    written before that point are trusted. The file becomes detections.csv when the run is complete. A partial run
+    is used only when the video, the model, every setting and the detection code are the same."""
+
+    def __init__(self, out_dir: Path, key: dict[str, Any], every_s: float = 30.0):
+        self.csv, self.state = out_dir / "detections.partial.csv", out_dir / "detections.partial.json"
+        self.key = json.loads(json.dumps(key))
+        self.every_s = every_s
+
+    def load(self) -> dict[str, Any] | None:
+        try:
+            s = json.loads(self.state.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if s.get("key") != self.key or not self.csv.is_file() or self.csv.stat().st_size < s["bytes"]:
+            return None
+        with open(self.csv, "r+b") as f:
+            f.truncate(s["bytes"])
+        return s
+
+    def save(self, f, **progress: Any) -> None:
+        f.flush()
+        tmp = self.state.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"key": self.key, "bytes": self.csv.stat().st_size, **progress}), encoding="utf-8")
+        tmp.replace(self.state)
+
+    def finish(self, out: Path) -> None:
+        self.csv.replace(out)
+        self.state.unlink(missing_ok=True)
+
+
 def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detector | None = None,
                   out_dir: Path | None = None, live: bool = False) -> Path:
     """Detect on a prepared (CFR) video. Writes detections.csv and run metadata.
     With live=True it also refreshes live_preview.jpg (boxes drawn) and prints
-    progress lines, so the editor can show what is happening."""
+    progress lines, so the editor can show what is happening.
+    A run that was stopped carries on from its last saved position (see Partial)."""
     import time
     from pattom.prepare import probe
 
@@ -319,12 +379,32 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
     frame = n_processed = n_dets = 0
     slices = cfg.slices()
     outlines = [*cfg.tiles, *slices]
-    started = time.time()
+    st = Path(video).stat()
+    partial = Partial(out_dir, {"video": str(Path(video).resolve()), "size": st.st_size, "modified_ns": st.st_mtime_ns,
+                                "model": [detector.name, detector.version], "config": asdict(cfg), "code": DETECTION_CODE})
+    before = partial.load()
+    if not before:  # a position saved by another run must never be read against the rows of this one
+        partial.state.unlink(missing_ok=True)
+    earlier_s = 0.0
+    if before:
+        for _ in range(before["next_frame"]):
+            if not cap.grab():
+                raise ValueError(f"{video} is shorter than the saved run; delete {partial.state} to start again")
+        frame, n_processed, n_dets = before["next_frame"], before["frames_processed"], before["detections"]
+        ignored.update(before["ignored"])
+        earlier_s = before["elapsed_s"]
+        print(f"detect: carrying on from frame {frame}/{total}", flush=True)
+    started = saved = time.time()
     try:
-        with open(out, "w", newline="", encoding="utf-8") as f:
+        with open(partial.csv, "a" if before else "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(DETECTION_FIELDS)
+            if not before:
+                w.writerow(DETECTION_FIELDS)
             while True:
+                if frame % stride == 0 and time.time() - saved >= partial.every_s:
+                    saved = time.time()
+                    partial.save(f, next_frame=frame, frames_processed=n_processed, detections=n_dets,
+                                 ignored=dict(ignored), elapsed_s=earlier_s + saved - started)
                 ok, image = cap.read()
                 if not ok:
                     break
@@ -344,7 +424,8 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
                 frame += 1
     finally:
         cap.release()
-    elapsed = time.time() - started
+    partial.finish(out)
+    elapsed = earlier_s + time.time() - started
     RunMetadata(
         slot=slot,
         stage="C.detection",
@@ -361,7 +442,7 @@ def run_detection(video: Path, slot: str, cfg: DetectionConfig, detector: Detect
                     "half": cfg.half, "class_map": cfg.class_map, "frames_read": frame,
                     "frames_processed": n_processed, "detections": n_dets,
                     "ignored_label_counts": dict(ignored), "detector_passes_per_frame": 1 + len(outlines),
-                    "elapsed_s": round(elapsed, 1),
+                    "elapsed_s": round(elapsed, 1), "resumed": bool(before),
                     "s_per_processed_frame": round(elapsed / n_processed, 4) if n_processed else None},
     ).write(out_dir / "detections.run.json")
     return out

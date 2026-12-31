@@ -17,7 +17,7 @@ def _probe(args) -> None:
 
 
 def _cfr(args) -> None:
-    meta = prepare.to_cfr(Path(args.video), Path(args.out), args.fps, args.slot)
+    meta = prepare.to_cfr(Path(args.video), Path(args.out), args.fps, args.slot, encoder=args.encoder, piece_s=args.piece_s)
     print(json.dumps(asdict(meta), indent=2))
 
 
@@ -203,6 +203,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("out")
     s.add_argument("--fps", type=float, default=30.0)
     s.add_argument("--slot", required=True, help="e.g. test, offpeak, peak")
+    s.add_argument("--encoder", default="libx264", choices=["libx264", "h264_nvenc"],
+                   help="h264_nvenc uses the NVIDIA card: faster and lighter on memory, for long recordings")
+    s.add_argument("--piece-s", type=float, default=None,
+                   help="convert in pieces of this many seconds, so a stopped run carries on (e.g. 300)")
     s.set_defaults(func=_cfr)
 
     s = sub.add_parser("calibrate-lens", help="lens calibration from a checkerboard clip")

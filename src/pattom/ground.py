@@ -148,28 +148,28 @@ def map_tracks(tracks_csv: Path, cal: GroundCalibration, corrections: Path | Non
     tracks.csv itself is left as the tracker wrote it (each step writes a new file).
     With a corrections file (review screen) tracks marked not_vehicle are left out of tracks_ground.csv and
     track_summary_corrected.csv holds the corrected classes (see pattom.corrections)."""
-    with open(tracks_csv, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        fields = reader.fieldnames
-        rows = list(reader)
-    applied = None
+    applied, gone = None, set()
     if corrections is not None:
         from pattom.corrections import apply_to_run, removed_tracks
 
         applied = apply_to_run(tracks_csv, corrections)
         gone = removed_tracks(tracks_csv.parent, corrections)
-        rows = [r for r in rows if int(r["track_id"]) not in gone]
-    inside = 0
-    for r in rows:
-        g = cal.locate(*bottom_centre(*(float(r[k]) for k in ("x1", "y1", "x2", "y2"))))
-        r["ground_x_m"], r["ground_y_m"] = ("", "") if g is None else (round(g[0], 3), round(g[1], 3))
-        inside += g is not None
+    n_rows = inside = 0
     out = tracks_csv.with_name("tracks_ground.csv")
     tmp = out.with_suffix(".tmp")
-    with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+    # Row by row: an hour of video has millions of rows, too many to keep in memory.
+    with open(tracks_csv, newline="", encoding="utf-8") as src, open(tmp, "w", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(src)
+        w = csv.DictWriter(f, fieldnames=reader.fieldnames)
         w.writeheader()
-        w.writerows(rows)
+        for r in reader:
+            if int(r["track_id"]) in gone:
+                continue
+            g = cal.locate(*bottom_centre(*(float(r[k]) for k in ("x1", "y1", "x2", "y2"))))
+            r["ground_x_m"], r["ground_y_m"] = ("", "") if g is None else (round(g[0], 3), round(g[1], 3))
+            n_rows += 1
+            inside += g is not None
+            w.writerow(r)
     tmp.replace(out)
     meta = json.loads(tracks_csv.with_suffix(".run.json").read_text(encoding="utf-8"))
     RunMetadata(
@@ -181,7 +181,7 @@ def map_tracks(tracks_csv: Path, cal: GroundCalibration, corrections: Path | Non
         width=meta["width"],
         height=meta["height"],
         parameters={"ground_config": cal.source_file, "ground_config_sha256": cal.source_sha256,
-                    "mapping_report": cal.report(), "rows": len(rows), "rows_mapped": inside,
+                    "mapping_report": cal.report(), "rows": n_rows, "rows_mapped": inside,
                     "ground_point": "bottom centre of box", "source_tracks": str(tracks_csv),
                     "corrections_applied": applied},
     ).write(out.with_suffix(".run.json"))

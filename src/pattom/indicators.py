@@ -17,10 +17,16 @@ Config file (configs/indicators.yaml):
     pcu_table: table_3_1            # or table_III_1 (O3)
     class_to_pcu_row: {two_wheeler: motorcycle_scooter, auto_rickshaw: auto_rickshaw,
                        car: passenger_car, bus: truck_bus, truck: truck_bus}
-    volume_line_type: arrival       # or stop_line
+    volume_line_type: arrival       # or stop_line, or entry (mouth of the junction)
     effective_green: displayed_green
     approaches:
       north: {width_m: 7.0, gradient_pct: 0.0, signal_head: N, queue_space_m: 80.0}
+
+An approach may add ``volume_lines: [S_in]`` to count only the named lines, so a free-left lane that does not obey
+the signal stays out of the signal's V/C.
+
+``min_interval_s`` (optional) leaves out intervals shorter than this, such as the last seconds of a recording: a flow
+per hour from less than a few signal cycles says little.
 
 queue_space_m is the measured length of the approach available for queueing (L in the
 congestion index, Q/L). It is optional here; without it the queue indicator has no value.
@@ -75,8 +81,8 @@ def load_config(path: Path) -> dict:
     cfg["approaches"] = active_approaches
     if cfg["effective_green"] not in GREEN_METHODS:
         raise ValueError(f"effective_green must be one of {GREEN_METHODS}")
-    if cfg["volume_line_type"] not in ("arrival", "stop_line"):
-        raise ValueError("volume_line_type must be arrival or stop_line")
+    if cfg["volume_line_type"] not in ("arrival", "stop_line", "entry"):
+        raise ValueError("volume_line_type must be arrival, stop_line or entry")
     return cfg
 
 
@@ -104,7 +110,12 @@ def build(run_dir: Path, cfg: dict, signal_log: Path, register: Register) -> lis
     for r in counts:
         if r["line_type"] != cfg["volume_line_type"] or r["approach"] not in cfg["approaches"]:
             continue
+        only = cfg["approaches"][r["approach"]].get("volume_lines")
+        if only and r["line_name"] not in only:
+            continue
         key = (r["approach"], float(r["interval_start_s"]), float(r["interval_end_s"]))
+        if key[2] - key[1] < float(cfg.get("min_interval_s") or 0):
+            continue
         row_name = cfg["class_to_pcu_row"].get(r["class"])
         if row_name is None:
             raise ValueError(f"class {r['class']!r} has no PCU row in the config")

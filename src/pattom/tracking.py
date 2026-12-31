@@ -5,6 +5,12 @@ first, then uses low-confidence ones to keep existing tracks alive through
 occlusion (buses, cables). Implemented here on the detections file so the
 tracker can be re-run without re-running YOLO.
 
+A detector can put two boxes with different labels on one vehicle (UVH-26: Hatchback
+and Sedan). With ``one_box_iou`` set, only the most confident of such boxes is
+tracked, so the vehicle is not counted twice. UVH-26 also puts an oversized box of one
+fixed size around many buses; ``inner_box_classes`` keeps the inner box when two boxes
+of such a class lie one inside the other. detections.csv keeps every box.
+
 The tracker choice is open (O7: ByteTrack or BoT-SORT). Only ByteTrack is
 implemented; the run metadata records it.
 
@@ -21,13 +27,14 @@ import csv
 import json
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
 import yaml
 from scipy.optimize import linear_sum_assignment
 
-from pattom.boxes import iou_matrix
+from pattom.boxes import ios_matrix, iou_matrix, nms
 from pattom.kalman import KalmanXYAH, xyah_to_xyxy, xyxy_to_xyah
 from pattom.runmeta import RunMetadata, sha256_file
 
@@ -35,6 +42,7 @@ TRACK_FIELDS = ["frame", "time_s", "track_id", "class", "confidence", "x1", "y1"
                 "ground_x_m", "ground_y_m"]
 SUMMARY_FIELDS = ["track_id", "first_time_s", "last_time_s", "n_boxes", "majority_class",
                   "class_changes", "classes_seen"]
+SAME_SIZE_PX = 2.0  # rounding room when two boxes are compared for being exactly the same size
 
 
 @dataclass
@@ -48,6 +56,10 @@ class TrackerConfig:
     low_match_iou: float  # minimum IoU for the low-confidence second stage
     track_buffer_s: float  # how long a lost track is kept before it is dropped
     name: str = "bytetrack"
+    one_box_iou: float | None = None  # boxes overlapping more than this are one vehicle, whatever their labels
+    inner_box_classes: list[str] = field(default_factory=list)  # classes where a box around another one is dropped
+    inner_box_ios: float | None = None  # how much of the inner box must lie inside the outer one
+    inner_box_min_iou: float | None = None  # the inner box must also be at least this much of the outer one
 
     @classmethod
     def load(cls, path: Path) -> "TrackerConfig":
@@ -55,6 +67,10 @@ class TrackerConfig:
         cfg = cls(**data)
         if not 0 <= cfg.low_thresh < cfg.high_thresh <= 1:
             raise ValueError("need 0 <= low_thresh < high_thresh <= 1")
+        if cfg.one_box_iou is not None and not 0 < cfg.one_box_iou < 1:
+            raise ValueError("one_box_iou must be between 0 and 1")
+        if cfg.inner_box_classes and not (cfg.inner_box_ios and cfg.inner_box_min_iou):
+            raise ValueError("inner_box_classes needs inner_box_ios and inner_box_min_iou")
         if cfg.name != "bytetrack":
             raise ValueError(f"tracker {cfg.name!r} is not implemented (only bytetrack)")
         return cfg
@@ -139,12 +155,40 @@ class ByteTracker:
         return out
 
 
-def _read_detections(path: Path):
-    by_frame: dict[int, list[dict]] = defaultdict(list)
+def drop_outer_boxes(boxes: np.ndarray, classes: list[str], scores: np.ndarray, cfg: TrackerConfig) -> list[int]:
+    """Indices to keep. A box is dropped when a smaller box of the same (listed) class lies inside it, or when it
+    overlaps a more confident box of a listed class that has exactly its size (the detector's fixed-size box, twice)."""
+    wh = np.stack([boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]], axis=1)
+    area = wh[:, 0] * wh[:, 1]
+    outer: set[int] = set()
+    big = sorted((i for i, c in enumerate(classes) if c in cfg.inner_box_classes), key=lambda i: -scores[i])
+    for n, i in enumerate(big):
+        if i not in outer:
+            outer |= {j for j in big[n + 1:] if np.abs(wh[i] - wh[j]).max() <= SAME_SIZE_PX
+                      and iou_matrix(boxes[[i]], boxes[[j]])[0, 0] >= cfg.inner_box_min_iou}
+    for cls in cfg.inner_box_classes:
+        idx = [i for i, c in enumerate(classes) if c == cls]
+        if len(idx) < 2:
+            continue
+        inside = (ios_matrix(boxes[idx], boxes[idx]) >= cfg.inner_box_ios) & (iou_matrix(boxes[idx], boxes[idx]) >= cfg.inner_box_min_iou)
+        outer |= {i for a, i in enumerate(idx) for b, j in enumerate(idx) if inside[a, b] and area[i] > area[j]}
+    return [i for i in range(len(boxes)) if i not in outer]
+
+
+def _read_detections(path: Path, stride: int):
+    """Yield (frame, rows) for every processed frame up to the last one with a box, also those without any.
+    One frame is held at a time: an hour of video has millions of boxes, too many to keep in memory."""
+    due = 0
     with open(path, newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            by_frame[int(row["frame"])].append(row)
-    return by_frame
+        for frame, rows in groupby(csv.DictReader(f), key=lambda r: int(r["frame"])):
+            if frame < due - stride + 1:
+                raise ValueError(f"{path}: frame {frame} comes after a later frame; the rows must be in frame order")
+            while due < frame:
+                yield due, []
+                due += stride
+            if frame == due:
+                yield frame, list(rows)
+                due += stride
 
 
 def run_tracking(detections_csv: Path, cfg: TrackerConfig, out_dir: Path | None = None) -> Path:
@@ -152,20 +196,25 @@ def run_tracking(detections_csv: Path, cfg: TrackerConfig, out_dir: Path | None 
     fps = det_meta["fps"]
     stride = det_meta["parameters"]["frame_stride"]
     out_dir = out_dir or detections_csv.parent
-    by_frame = _read_detections(detections_csv)
     # The tracker steps once per processed frame, so its buffer is in processed frames.
     tracker = ByteTracker(cfg, fps / stride)
     per_track: dict[int, list[tuple[float, str]]] = defaultdict(list)
-    n_rows = 0
+    n_rows = n_doubles = n_outer = 0
     out = out_dir / "tracks.csv"
-    frames = range(0, (max(by_frame) + 1) if by_frame else 0, stride)
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(TRACK_FIELDS)
-        for step, frame in enumerate(frames):
-            rows = by_frame.get(frame, [])
+        for step, (frame, rows) in enumerate(_read_detections(detections_csv, stride)):
             boxes = np.array([[float(r[k]) for k in ("x1", "y1", "x2", "y2")] for r in rows]).reshape(-1, 4)
             scores = np.array([float(r["confidence"]) for r in rows])
+            if cfg.one_box_iou is not None and len(rows) > 1:
+                keep = sorted(nms(boxes, scores, cfg.one_box_iou))
+                n_doubles += len(rows) - len(keep)
+                rows, boxes, scores = [rows[i] for i in keep], boxes[keep], scores[keep]
+            if cfg.inner_box_classes and len(rows) > 1:
+                keep = drop_outer_boxes(boxes, [r["class"] for r in rows], scores, cfg)
+                n_outer += len(rows) - len(keep)
+                rows, boxes, scores = [rows[i] for i in keep], boxes[keep], scores[keep]
             classes = [r["class"] for r in rows]
             for tid, j in tracker.update(step, boxes, scores, classes):
                 r = rows[j]
@@ -196,6 +245,7 @@ def run_tracking(detections_csv: Path, cfg: TrackerConfig, out_dir: Path | None 
         confidence_threshold=det_meta["confidence_threshold"],
         tiling_settings=det_meta["tiling_settings"],
         parameters={"tracker_config": asdict(cfg), "detections_sha256": sha256_file(detections_csv),
-                    "track_rows": n_rows, "tracks": len(per_track)},
+                    "track_rows": n_rows, "tracks": len(per_track), "double_boxes_dropped": n_doubles,
+                    "outer_boxes_dropped": n_outer},
     ).write(out_dir / "tracks.run.json")
     return out

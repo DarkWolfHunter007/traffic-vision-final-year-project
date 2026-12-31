@@ -13,6 +13,11 @@ def test_reported_values_are_marked_unchecked(register):
     assert register.get("idle_fuel_l_per_h").citation.endswith("(source not checked)")
 
 
+def test_signal_timing_limits_cite_their_page(register):
+    assert register.get("irc93.cycle_max_s").value == 120
+    assert register.get("irc93.vehicle_phase_min_s").citation == "irc_93_1985, Appendix 3, p. 37"
+
+
 def test_missing_value_is_a_gap(register):
     with pytest.raises(SourceGap):
         register.get("webster.delay")  # SP 41 has no delay formula (T28)

@@ -1,8 +1,7 @@
 """Signal timings read from the whole video (task T19, finish tracker 2.1).
 
-Pattom's signals are not fixed-time: the cycle and the greens change from cycle to cycle, so a
-short hand log cannot stand for a whole recording. This module builds the signal log for a whole
-prepared video. Each signal head is read in one of three ways, chosen in the reader config
+This module builds the signal log for a whole prepared video, so a short hand log need not stand for
+a whole recording. Each signal head is read in one of four ways, chosen in the reader config
 (``configs/signal_reader.yaml``):
 
 - ``lamps``: the head faces the camera. Its red, amber and green lamps are read from the pixels.
@@ -13,6 +12,11 @@ prepared video. Each signal head is read in one of three ways, chosen in the rea
   "green" here includes the amber. Value type: estimated.
 - ``sequence``: neither works. The green starts when another head's green ends and stops with a
   third head's green, with offsets measured from a hand log. Value type: derived.
+- ``fixed_cycle``: the head cannot be seen, but the lamps of another head show that the signal runs on a
+  constant cycle. All cycles are laid over each other, and the green starts where this road's vehicles start
+  to stream over its line, less the delay the visible head shows between its lamp and its own vehicles. The
+  green ends when the next road starts (less the amber) or together with the visible head. A cycle that is not
+  constant stops the run. The amber is taken from the visible head (an assumption). Value type: derived.
 
 Outputs, in the run folder of the counts: ``signal_log_auto.csv`` (the columns of
 ``configs/signal_log.csv`` plus ``source``), ``signal_cycles.csv`` (one row per head and cycle),
@@ -28,6 +32,8 @@ A head may have only a green lamp (an arrow): it is then red whenever the arrow 
 from __future__ import annotations
 
 import csv
+import hashlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -43,7 +49,7 @@ from pattom import signals
 from pattom.runmeta import RunMetadata, sha256_file
 
 COLOURS = ("red", "amber", "green")
-VALUE_TYPE = {"lamps": "measured", "traffic": "estimated", "sequence": "derived"}
+VALUE_TYPE = {"lamps": "measured", "traffic": "estimated", "sequence": "derived", "fixed_cycle": "derived"}
 
 
 # --- config -------------------------------------------------------------------------------------
@@ -67,7 +73,7 @@ class ReaderConfig:
         for name, h in heads.items():
             src = (h or {}).get("source")
             if src not in VALUE_TYPE:
-                raise ValueError(f"{path}: head {name}: source must be lamps, traffic or sequence, got {src!r}")
+                raise ValueError(f"{path}: head {name}: source must be lamps, traffic, sequence or fixed_cycle, got {src!r}")
             if src == "lamps":
                 lamps = h.get("lamps") or {}
                 if "green" not in lamps:
@@ -84,6 +90,18 @@ class ReaderConfig:
                 for key in ("approach", "max_gap_s", "min_vehicles"):
                     if h.get(key) is None:
                         raise ValueError(f"{path}: head {name}: traffic source needs {key}")
+            elif src == "fixed_cycle":
+                for key in ("cycle_from", "cycle_line", "line", "max_cycle_misfit_s"):
+                    if h.get(key) is None:
+                        raise ValueError(f"{path}: head {name}: fixed_cycle source needs {key}")
+                if (heads.get(h["cycle_from"]) or {}).get("source") != "lamps":
+                    raise ValueError(f"{path}: head {name}: cycle_from must name a head read from its lamps")
+                if bool(h.get("ends_when_starts")) == bool(h.get("ends_with")):
+                    raise ValueError(f"{path}: head {name}: give either ends_when_starts or ends_with")
+                if h.get("ends_with") and h["ends_with"] != h["cycle_from"]:
+                    raise ValueError(f"{path}: head {name}: ends_with must be the head in cycle_from")
+                if h.get("ends_when_starts") and (heads.get(h["ends_when_starts"]) or {}).get("source") != "fixed_cycle":
+                    raise ValueError(f"{path}: head {name}: ends_when_starts must name another fixed_cycle head")
             else:
                 for key in ("starts_after", "ends_with", "start_offset_s", "end_offset_s"):
                     if h.get(key) is None:
@@ -207,6 +225,34 @@ def sample_heads(video: Path, heads: dict[str, dict[str, Any]], fps: float, sway
     return out
 
 
+# The code that reads the lamps from the picture. Saved readings made by another version of it are not used.
+LAMP_CODE = hashlib.sha256("".join(inspect.getsource(f) for f in (colour_score, _gray, match_offset, sample_heads)).encode("utf-8")).hexdigest()[:16]
+
+
+def lamp_samples(video: Path, heads: dict[str, dict[str, Any]], cfg: ReaderConfig, store: Path | None) -> dict[str, dict[str, Any]]:
+    """``sample_heads``, kept in ``store`` (lamp_samples.json). Decoding a whole video is slow and the lamps do not
+    depend on the counts, so the readings are reused while the video, the lamp settings and the code that reads the
+    lamps are the same."""
+    st = Path(video).stat()
+    key = {"video": str(Path(video).resolve()), "size": st.st_size, "mtime_ns": st.st_mtime_ns, "fps": cfg.sample_fps,
+           "sway_px": cfg.sway_px, "max_drift_px": cfg.max_drift_px, "code": LAMP_CODE,
+           "heads": {n: {"head_box": h["head_box"], "lamps": h["lamps"]} for n, h in heads.items()}}
+    if store is not None and store.is_file():
+        saved = json.loads(store.read_text(encoding="utf-8"))
+        if saved["key"] == key:
+            for rec in saved["samples"].values():
+                rec["scores"] = {c: np.array(v, np.float32) for c, v in rec["scores"].items()}
+            return saved["samples"]
+    out = sample_heads(video, heads, cfg.sample_fps, cfg.sway_px, cfg.max_drift_px)
+    if store is not None:
+        plain = {n: {"scores": {c: [float(x) for x in v] for c, v in r["scores"].items()}, "dx": [int(x) for x in r["dx"]],
+                     "dy": [int(x) for x in r["dy"]], "match": [float(x) for x in r["match"]]} for n, r in out.items()}
+        tmp = store.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"key": key, "samples": plain}), encoding="utf-8")
+        tmp.replace(store)
+    return out
+
+
 def otsu(values: np.ndarray) -> tuple[float, float]:
     """Threshold between two groups of values and how well they separate (0 none, 1 perfectly)."""
     v = np.sort(values.astype(np.float64))
@@ -251,12 +297,16 @@ def lamp_states(scores: dict[str, np.ndarray], min_separation: float, head: str 
 
 
 def smooth(states: list[str | None], window: int) -> list[str | None]:
-    """Majority vote over a centred window; unknown samples do not vote."""
+    """Majority vote over a centred window; unknown samples do not vote.
+    On a tie the sample keeps its own state, or the earliest tied one if it is unknown,
+    so the same video always gives the same change times."""
     half = max(window, 1) // 2
     out: list[str | None] = []
     for i in range(len(states)):
         votes = [s for s in states[max(0, i - half):i + half + 1] if s is not None]
-        out.append(max(set(votes), key=votes.count) if votes else None)
+        most = max((votes.count(s) for s in votes), default=0)
+        tied = [s for s in votes if votes.count(s) == most]
+        out.append((states[i] if states[i] in tied else tied[0]) if tied else None)
     return out
 
 
@@ -362,6 +412,88 @@ def sequence_greens(after: list[tuple[float, str]], ends_with: list[tuple[float,
     return out
 
 
+# --- fixed cycle --------------------------------------------------------------------------------
+
+def fit_cycle(changes: list[tuple[float, str]], max_misfit_s: float, head: str) -> tuple[float, float, dict[str, float]]:
+    """Cycle length, time of the first observed green, and the phases of amber and red, from a lamp head.
+    Refused when any green starts more than max_misfit_s from the constant cycle."""
+    starts = np.array([t for t, s in changes if s == "green" and t > 0])
+    if len(starts) < 3:
+        raise ValueError(f"head {head}: at least three greens are needed to show a constant cycle")
+    k = np.round((starts - starts[0]) / np.median(np.diff(starts)))
+    cycle, t0 = np.polyfit(k, starts, 1)
+    misfit = float(np.abs(cycle * k + t0 - starts).max())
+    if misfit > max_misfit_s:
+        raise ValueError(f"head {head}: the cycle is not constant (a green starts {misfit:.1f} s off, limit {max_misfit_s} s), "
+                         "so the other heads cannot be read as fixed_cycle; use traffic or sequence")
+    after: dict[str, float] = {}
+    for state in ("amber", "red"):
+        p = [(t - t0) % cycle for t, s in changes if s == state and t > 0]
+        if p:
+            after[state] = float(np.median(p))
+    return float(cycle), float(t0), {"misfit_s": round(misfit, 2), **after}
+
+
+def stream_onset(phase: np.ndarray, cycle: float) -> float:
+    """Phase at which a road's vehicles start to stream over its line: the first 1 s, after the quietest 15 s, that
+    reaches half the rate of the busiest 5 s."""
+    q = np.sort(np.concatenate([phase - cycle, phase, phase + cycle]))
+    grid = np.arange(0, cycle, 0.1)
+
+    def rate(x, w):
+        return (np.searchsorted(q, x + w / 2) - np.searchsorted(q, x - w / 2)) / w
+
+    quiet = grid[int(np.argmin(rate(grid, 15.0)))]
+    x = quiet + grid
+    return float(x[int(np.argmax(rate(x, 1.0) >= rate(grid, 5.0).max() / 2))] % cycle)
+
+
+def fixed_cycle_greens(heads: dict[str, dict[str, Any]], log: dict[str, list[tuple[float, str]]],
+                       times: dict[str, list[float]], video_end_s: float) -> tuple[dict[str, list[tuple[float, str]]], dict[str, Any]]:
+    """Signal changes of the fixed_cycle heads. ``times`` holds the crossing times of every line they use."""
+    start, fits, notes = {}, {}, {}
+    rng = np.random.default_rng(0)
+    for name, h in heads.items():
+        cycle, t0, seen = fit_cycle(log[h["cycle_from"]], float(h["max_cycle_misfit_s"]), h["cycle_from"])
+        if "amber" not in seen or "red" not in seen:
+            raise ValueError(f"head {name}: {h['cycle_from']} shows no amber and red, so the end of the green is not known")
+
+        def onset(line: str) -> tuple[float, float]:
+            t = np.array(times[line])
+            if len(t) < 30:
+                raise ValueError(f"head {name}: line {line!r} has only {len(t)} crossings, too few to find the green")
+            first, which = stream_onset((t - t0) % cycle, cycle), np.floor((t - t0) / cycle).astype(int)
+            groups = [t[which == c] for c in np.unique(which)]
+            again = [stream_onset((np.concatenate([groups[i] for i in rng.integers(0, len(groups), len(groups))]) - t0) % cycle, cycle)
+                     for _ in range(100)]  # the same with cycles drawn at random: how sure the onset is
+            return first, float(np.std((np.array(again) - first + cycle / 2) % cycle))
+
+        (own, sd), (ref, ref_sd) = onset(h["line"]), onset(h["cycle_line"])
+        delay = (ref + cycle / 2) % cycle - cycle / 2  # the visible head's vehicles after its lamp
+        start[name], fits[name] = (own - delay) % cycle, (cycle, t0, seen)
+        notes[name] = {"source": "fixed_cycle", "cycle_from": h["cycle_from"], "cycle_s": round(cycle, 3), "cycle_misfit_s": seen["misfit_s"],
+                       "line": h["line"], "crossings": len(times[h["line"]]), "start_phase_s": round(start[name], 2),
+                       "start_phase_sd_s": round(float(np.hypot(sd, ref_sd)), 2), "vehicles_after_lamp_s": round(delay, 2),
+                       "ends": f"when {h['ends_when_starts']} starts" if h.get("ends_when_starts") else f"with {h['ends_with']}",
+                       "note": f"amber {seen['red'] - seen['amber']:.1f} s assumed equal to head {h['cycle_from']}"}
+    out: dict[str, list[tuple[float, str]]] = {}
+    for name, h in heads.items():
+        cycle, t0, seen = fits[name]
+        amber = seen["red"] - seen["amber"]
+        red = seen["red"] if h.get("ends_with") else start[h["ends_when_starts"]]
+        length = (red - start[name]) % cycle
+        if length <= amber:
+            raise ValueError(f"head {name}: its green would last {length - amber:.1f} s; check the order of the heads")
+        changes: list[tuple[float, str]] = []
+        for k in range(int(np.floor(-t0 / cycle)) - 1, int(np.ceil((video_end_s - t0) / cycle)) + 1):
+            g = t0 + k * cycle + start[name]
+            changes += [(g, "green"), (g + length - amber, "amber"), (g + length, "red")]
+        before = [s for t, s in changes if t <= 0]
+        out[name] = [(0.0, before[-1])] + [(round(t, 2), s) for t, s in changes if 0 < round(t, 2) < video_end_s]
+        notes[name]["green_s"], notes[name]["amber_s"] = round(length - amber, 2), round(amber, 2)
+    return out, notes
+
+
 # --- whole run ----------------------------------------------------------------------------------
 
 def video_duration(video: Path) -> float:
@@ -398,13 +530,13 @@ def traffic_times(rows: list[dict[str, str]], head: dict[str, Any], name: str = 
 
 
 def read_signals(video: Path, crossings_csv: Path | None, cfg: ReaderConfig,
-                 video_end_s: float) -> tuple[dict[str, list[tuple[float, str]]], dict[str, Any]]:
+                 video_end_s: float, lamp_store: Path | None = None) -> tuple[dict[str, list[tuple[float, str]]], dict[str, Any]]:
     """Signal changes per head, and notes on how each was read."""
     log: dict[str, list[tuple[float, str]]] = {}
     notes: dict[str, Any] = {}
     lamp_heads = {n: h for n, h in cfg.heads.items() if h["source"] == "lamps"}
     if lamp_heads:
-        sampled = sample_heads(video, lamp_heads, cfg.sample_fps, cfg.sway_px, cfg.max_drift_px)
+        sampled = lamp_samples(video, lamp_heads, cfg, lamp_store)
         window = max(1, round(cfg.smooth_s * cfg.sample_fps)) | 1
         for name, rec in sampled.items():
             raw, info = lamp_states(rec["scores"], cfg.min_separation, name)
@@ -430,6 +562,15 @@ def read_signals(video: Path, crossings_csv: Path | None, cfg: ReaderConfig,
             notes[name] = {"source": "traffic", "approach": h["approach"], "line": h.get("line") or "stop line",
                            "crossings": len(times),
                            "movements": sorted(moves) or "all", "note": "green includes amber; amber not seen"}
+    fixed_heads = {n: h for n, h in cfg.heads.items() if h["source"] == "fixed_cycle"}
+    if fixed_heads:
+        if crossings_csv is None or not crossings_csv.is_file():
+            raise ValueError("fixed_cycle heads need crossings.csv from the counting step")
+        rows = read_crossings(crossings_csv)
+        times = {ln: traffic_times(rows, {"line": ln}, name) for name, h in fixed_heads.items() for ln in (h["line"], h["cycle_line"])}
+        greens, how = fixed_cycle_greens(fixed_heads, log, times, video_end_s)
+        log.update(greens)
+        notes.update(how)
     pending = {n: h for n, h in cfg.heads.items() if h["source"] == "sequence"}
     while pending:
         ready = [n for n, h in pending.items() if h["starts_after"] in log and h["ends_with"] in log]
@@ -441,6 +582,8 @@ def read_signals(video: Path, crossings_csv: Path | None, cfg: ReaderConfig,
                                         float(h["start_offset_s"]), float(h["end_offset_s"]))
             notes[name] = {"source": "sequence", "starts_after": h["starts_after"], "ends_with": h["ends_with"],
                            "start_offset_s": h["start_offset_s"], "end_offset_s": h["end_offset_s"]}
+    # A green already on when the video starts began earlier: leave it out, so no cycle or queue is measured from it.
+    log = {n: ch[1:] if ch and ch[0] == (0.0, "green") else ch for n, ch in log.items()}
     return log, notes
 
 
@@ -484,7 +627,7 @@ def run_signal_reader(video: Path, run_dir: Path, config_path: Path) -> Path:
     cfg = ReaderConfig.load(config_path)
     crossings = run_dir / "crossings.csv"
     end_s = video_duration(video)
-    log, notes = read_signals(video, crossings if crossings.is_file() else None, cfg, end_s)
+    log, notes = read_signals(video, crossings if crossings.is_file() else None, cfg, end_s, run_dir / "lamp_samples.json")
     empty = [h for h, ch in log.items() if not ch]
     if empty:
         raise ValueError(f"no signal changes found for head(s) {', '.join(empty)}; check the reader config")

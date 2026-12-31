@@ -1,11 +1,14 @@
 # Copy to configs/signal_reader.yaml. Says how the "Signal timings from the video" box reads each signal head
-# over a whole prepared video (task T19). Pattom's timing changes from cycle to cycle, so the box reads every
-# cycle and reports the mean, shortest and longest instead of one fixed plan.
+# over a whole prepared video (task T19), every cycle, and reports the mean, shortest and longest.
 #
-# Three ways to read a head:
+# Four ways to read a head:
 #   lamps    - the head faces the camera; its lit lamps are read from the pixels (measured)
 #   traffic  - its road's vehicles crossing a counting line in a stream mark the green (estimated; green includes amber)
 #   sequence - the green starts when one head's green ends and stops with another head's green (derived)
+#   fixed_cycle - when a visible head shows a constant cycle: all cycles laid over each other; the green starts where
+#              the road's vehicles start to stream (derived). Example:
+#                E: {source: fixed_cycle, cycle_from: S, cycle_line: S_in, line: E_in, max_cycle_misfit_s: 0.5, ends_when_starts: W}
+#                N: {source: fixed_cycle, cycle_from: S, cycle_line: S_in, line: N_in, max_cycle_misfit_s: 0.5, ends_with: S}
 #
 # Lamp boxes are pixels of the prepared video, [x1, y1, x2, y2], drawn tight around each lamp.
 # They were measured on data/cfr/trial_10minV2.mp4. On another recording the camera may sit differently:

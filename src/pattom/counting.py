@@ -4,7 +4,14 @@
   in pixels) passes from one side of a line segment to the other.
 - Each line has a type: ``stop_line`` (measures discharge, capped by capacity
   when the junction is oversaturated) or ``arrival`` (upstream of the longest
-  queue, for demand).
+  queue, for demand). ``entry`` is a line at the mouth of the junction, just past
+  where vehicles wait: like a stop line it measures discharge, and it is where
+  movements start.
+- A vehicle is counted once per line. One that stands on a line wobbles over it
+  many times; only its last crossing, when it leaves, is kept.
+- A line may name classes in ``centre_for`` (e.g. [bus]). Their crossing is taken at the
+  middle of the box: seen at an angle, the bottom centre of a long vehicle's box lies
+  beside the vehicle, sometimes in another lane.
 - A line counts one direction only, given by ``direction``: the side a vehicle
   must come from, "left" or "right" of the line as drawn from its first to its
   second endpoint (in image coordinates, y down), or "both".
@@ -38,7 +45,7 @@ import yaml
 from pattom.ground import bottom_centre
 from pattom.runmeta import RunMetadata, sha256_file
 
-LINE_TYPES = {"stop_line", "arrival", "exit"}
+LINE_TYPES = {"stop_line", "arrival", "entry", "exit"}
 MOVEMENTS = {"through", "left", "right", "free_left"}
 CROSSING_FIELDS = ["time_s", "frame", "line_name", "line_type", "approach", "track_id", "class", "direction"]
 INTERVAL_FIELDS = ["slot", "interval_start_s", "interval_end_s", "line_name", "line_type", "approach",
@@ -53,6 +60,7 @@ class Line:
     a: tuple[float, float]
     b: tuple[float, float]
     direction: str
+    centre_for: tuple[str, ...] = ()
 
     def side(self, p: tuple[float, float]) -> float:
         """Positive on the right of a->b, negative on the left (image coords, y down)."""
@@ -95,7 +103,8 @@ def load_lines(path: Path) -> tuple[dict[str, Line], list[Movement]]:
         if d["name"] in lines:
             raise ValueError(f"duplicate line name {d['name']}")
         (a, b) = d["endpoints_px"]
-        lines[d["name"]] = Line(d["name"], d["type"], d["approach"], tuple(a), tuple(b), d["direction"])
+        lines[d["name"]] = Line(d["name"], d["type"], d["approach"], tuple(a), tuple(b), d["direction"],
+                                tuple(d.get("centre_for") or ()))
     moves = []
     for d in spec.get("movements") or []:
         if d["movement"] not in MOVEMENTS:
@@ -109,11 +118,14 @@ def load_lines(path: Path) -> tuple[dict[str, Line], list[Movement]]:
     return lines, moves
 
 
-def _read_tracks(tracks_csv: Path):
+def _read_tracks(tracks_csv: Path, centre: bool = False, only: set[int] | None = None):
     by_track: dict[int, list[tuple[float, int, tuple[float, float]]]] = defaultdict(list)
     with open(tracks_csv, newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
-            p = bottom_centre(*(float(r[k]) for k in ("x1", "y1", "x2", "y2")))
+            if only is not None and int(r["track_id"]) not in only:
+                continue
+            x1, y1, x2, y2 = (float(r[k]) for k in ("x1", "y1", "x2", "y2"))
+            p = ((x1 + x2) / 2, (y1 + y2) / 2) if centre else bottom_centre(x1, y1, x2, y2)
             by_track[int(r["track_id"])].append((float(r["time_s"]), int(r["frame"]), p))
     for obs in by_track.values():
         obs.sort()
@@ -125,11 +137,14 @@ def _majority_classes(summary_csv: Path) -> dict[int, str]:
         return {int(r["track_id"]): r["majority_class"] for r in csv.DictReader(f)}
 
 
-def find_crossings(by_track, lines: dict[str, Line], classes: dict[int, str]) -> list[dict]:
+def find_crossings(by_track, lines: dict[str, Line], classes: dict[int, str], centres=None) -> list[dict]:
+    """``centres`` holds the box middles, used on lines that ask for them for the vehicle's class."""
     out = []
-    for tid, obs in by_track.items():
+    todo = [(tid, obs, [ln for ln in lines.values() if classes[tid] not in ln.centre_for]) for tid, obs in by_track.items()]
+    todo += [(tid, obs, [ln for ln in lines.values() if classes[tid] in ln.centre_for]) for tid, obs in (centres or {}).items()]
+    for tid, obs, use in todo:
         for (_, _, p), (t, frame, q) in zip(obs, obs[1:]):
-            for line in lines.values():
+            for line in use:
                 c = line.crossed(p, q)
                 if c and line.counts(c):
                     out.append({"time_s": t, "frame": frame, "line_name": line.name, "line_type": line.type,
@@ -137,6 +152,12 @@ def find_crossings(by_track, lines: dict[str, Line], classes: dict[int, str]) ->
                                 "direction": c})
     out.sort(key=lambda r: (r["time_s"], r["track_id"], r["line_name"]))
     return out
+
+
+def once_per_vehicle(crossings: list[dict]) -> list[dict]:
+    """The last crossing of each vehicle over each line, in time order."""
+    last = {(c["track_id"], c["line_name"]): c for c in crossings}
+    return sorted(last.values(), key=lambda r: (r["time_s"], r["track_id"], r["line_name"]))
 
 
 def assign_movements(crossings: list[dict], movements: list[Movement]) -> dict[int, tuple[str, str]]:
@@ -184,8 +205,21 @@ def run_counting(tracks_csv: Path, lines_yaml: Path, interval_s: float, offset_s
     lines, movements = load_lines(lines_yaml)
     from pattom.corrections import summary_path
 
-    classes = _majority_classes(summary_path(tracks_csv.parent))
-    crossings = find_crossings(_read_tracks(tracks_csv), lines, classes)
+    summary = summary_path(tracks_csv.parent)
+    classes = _majority_classes(summary)
+    by_middle = {c for ln in lines.values() for c in ln.centre_for}
+    centres = _read_tracks(tracks_csv, centre=True, only={t for t, c in classes.items() if c in by_middle}) if by_middle else None
+    by_track = _read_tracks(tracks_csv)
+    unclassed = by_track.keys() - classes.keys()
+    # tracks.csv keeps the tracks a reviewer marked "not a vehicle"; the corrected summary leaves them out.
+    removed = unclassed & _majority_classes(summary.with_name("track_summary.csv")).keys() if unclassed else set()
+    if unclassed - removed:
+        raise ValueError(f"{len(unclassed - removed)} track(s) in {tracks_csv.name} have no class in {summary.name} (first: "
+                         f"{min(unclassed - removed)}); the two files are from different tracking runs, so run tracking again")
+    for tid in removed:
+        del by_track[tid]
+    every = find_crossings(by_track, lines, classes, centres)
+    crossings = once_per_vehicle(every)
     moves = assign_movements(crossings, movements)
     out_dir = tracks_csv.parent
     with open(out_dir / "crossings.csv", "w", newline="", encoding="utf-8") as f:
@@ -217,6 +251,7 @@ def run_counting(tracks_csv: Path, lines_yaml: Path, interval_s: float, offset_s
         tracker=meta.get("tracker"),
         parameters={"lines_config": str(lines_yaml), "lines_config_sha256": sha256_file(lines_yaml),
                     "interval_s": interval_s, "offset_s": offset_s, "crossings": len(crossings),
+                    "repeat_crossings_dropped": len(every) - len(crossings), "tracks_removed_in_review": len(removed),
                     "tracks_with_movement": sum(m[1] not in ("unknown", "ambiguous") for m in moves.values()),
                     "tracks_sha256": sha256_file(tracks_csv)},
     ).write(out_dir / "counting.run.json")

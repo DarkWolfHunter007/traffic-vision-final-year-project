@@ -34,7 +34,7 @@ DEFINITIONS_FILE = CONFIGS / "definitions.yaml"
 INDICATORS_FILE = CONFIGS / "indicators.yaml"
 CALIBRATION_FILES = (GROUND_FILE, LINES_FILE, DEFINITIONS_FILE, INDICATORS_FILE)
 
-LINE_TYPES = ("stop_line", "arrival", "exit")
+LINE_TYPES = ("stop_line", "arrival", "entry", "exit")
 DIRECTIONS = ("left", "right", "both")
 APPROACHES = ("north", "south", "east", "west")
 
@@ -264,6 +264,8 @@ def _recompute_stop_points() -> dict:
 def save_lines(payload: dict) -> dict:
     lines = []
     seen = set()
+    # centre_for is set in the file, not on the page; saving from the page must not lose it.
+    centre_for = {ln.get("name"): ln["centre_for"] for ln in (_read_yaml(LINES_FILE).get("lines") or []) if ln.get("centre_for")}
     for d in payload.get("lines") or []:
         name = str(d.get("name") or "").strip()
         if not name or name in seen:
@@ -280,7 +282,8 @@ def save_lines(payload: dict) -> dict:
             raise CalibrationError(f"line {name}: needs two end points")
         lines.append({"name": name, "type": d["type"], "approach": str(d["approach"]),
                       "endpoints_px": [_point(ends[0], name), _point(ends[1], name)],
-                      "direction": d["direction"]})
+                      "direction": d["direction"],
+                      **({"centre_for": centre_for[name]} if name in centre_for else {})})
     if not lines:
         raise CalibrationError("no lines to save")
     old = _read_yaml(LINES_FILE)
@@ -327,7 +330,9 @@ def save_zones(payload: dict) -> dict:
         if head is None:
             raise CalibrationError(f"{name}: type its signal head, as written in your signal log")
         x, y = to_ground(m.h(), np.array([stop], float))[0]
-        out[name] = {"zone_px": zone, "stop_point_px": stop, "stop_point_m": [round(float(x), 2), round(float(y), 2)],
+        # The rest (counted_line) is set in the file, not on the page; saving from the page must not lose it.
+        out[name] = {**(out.get(name) or {}),
+                     "zone_px": zone, "stop_point_px": stop, "stop_point_m": [round(float(x), 2), round(float(y), 2)],
                      "signal_head": head, "ground_sha256": _ground_sha()}
     data["approaches"] = out
     _write_yaml(DEFINITIONS_FILE, data, _header(DEFINITIONS_FILE, "# Operational definitions (O6).\n"))

@@ -19,6 +19,11 @@ Definitions file (configs/definitions.yaml):
         zone_px: [[u, v], ...]   # where delay and queue are counted
         stop_point_m: [x, y]     # stop-line reference on the ground (metres)
         signal_head: N           # head in the signal log for this approach
+        counted_line: N_in       # optional, see below
+
+The tracker often loses a vehicle and starts a new track for it, so an approach has more tracks than vehicles and
+the mean over tracks is too small. With ``counted_line`` (needs crossings.csv from the counting step) the mean is the
+stopped time of the whole approach zone divided by the vehicles counted over that line, in the same interval.
 
 Speeds use ground positions only (never raw pixels); track points outside the
 calibrated zone have no ground position and are skipped.
@@ -29,6 +34,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +61,7 @@ class Approach:
     zone_px: list[list[float]]
     stop_point_m: tuple[float, float]
     signal_head: str | None
+    counted_line: str | None = None
 
     def contains(self, u: float, v: float) -> bool:
         return cv2.pointPolygonTest(np.array(self.zone_px, np.float32), (float(u), float(v)), False) >= 0
@@ -85,7 +92,8 @@ class Definitions:
         if unset:
             raise ValueError(f"{path}: stop point not set for {unset} (click it again on the Calibrate page)")
         apps = {
-            name: Approach(name, a["zone_px"], tuple(a["stop_point_m"]), a.get("signal_head"))
+            name: Approach(name, a["zone_px"], tuple(a["stop_point_m"]), a.get("signal_head"),
+                           a.get("counted_line"))
             for name, a in d["approaches"].items()
         }
         return cls(str(d["definition_version"]), bool(d["approved"]), float(d["stopped_speed_kmh"]),
@@ -128,8 +136,8 @@ def add_speeds(points: list[Point], window_s: float) -> None:
     ground = [p for p in points if p.xy is not None]
     times = [p.t for p in ground]
     for i, p in enumerate(ground):
-        lo = np.searchsorted(times, p.t - window_s / 2, side="left")
-        hi = np.searchsorted(times, p.t + window_s / 2, side="right") - 1
+        lo = bisect_left(times, p.t - window_s / 2)
+        hi = bisect_right(times, p.t + window_s / 2) - 1
         if hi > lo and times[hi] > times[lo]:
             a, b = ground[lo].xy, ground[hi].xy
             p.speed_kmh = math.dist(a, b) / (times[hi] - times[lo]) * 3.6
@@ -160,18 +168,44 @@ def vehicle_delays(by_track: dict[int, list[Point]], classes: dict[int, str], de
 
 
 def interval_delays(vehicles: list[dict], slot: str, interval_s: float, offset_s: float,
-                    defs: Definitions) -> list[dict]:
+                    defs: Definitions, counted: dict[tuple[str, float], int] | None = None) -> list[dict]:
+    """Mean stopped delay per approach and interval. ``counted`` holds the vehicles counted over the counted_line."""
     groups: dict[tuple[str, float], list[float]] = defaultdict(list)
     for r in vehicles:
         start = float(int((r["zone_entry_s"] + offset_s) // interval_s) * interval_s)
         groups[(r["approach"], start)].append(r["stopped_delay_s"])
+    def vehicles_in(a: str, s: float, d: list[float]) -> int:
+        if not (a in defs.approaches and defs.approaches[a].counted_line):
+            return len(d)
+        return (counted or {}).get((a, s), 0)
+
     return [
         {"slot": slot, "approach": a, "interval_start_s": s, "interval_end_s": s + float(interval_s),
-         "mean_stopped_delay_s": round(sum(d) / len(d), 3), "n_vehicles": len(d),
-         "n_stopped": sum(x > 0 for x in d), "definition_version": defs.version,
+         "mean_stopped_delay_s": round(sum(d) / n, 3) if (n := vehicles_in(a, s, d)) else "", "n_vehicles": n,
+         "n_stopped": sum(x > 0 for x in d) if n == len(d) else "",  # stopped tracks are not stopped vehicles
+         "definition_version": defs.version,
          "definition_status": defs.status, "value_type": "derived"}
         for (a, s), d in sorted(groups.items())
     ]
+
+
+def counted_vehicles(crossings_csv: Path, defs: Definitions, interval_s: float, offset_s: float) -> dict[tuple[str, float], int]:
+    """Vehicles over each approach's counted_line, per interval."""
+    want = {a.counted_line: a.name for a in defs.approaches.values() if a.counted_line}
+    if not want:
+        return {}
+    if not crossings_csv.is_file():
+        raise ValueError(f"counted_line needs {crossings_csv}; run the counting step first (pattom count)")
+    out: dict[tuple[str, float], int] = defaultdict(int)
+    seen = set()
+    with open(crossings_csv, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r["line_name"] in want:
+                seen.add(r["line_name"])
+                out[(want[r["line_name"]], float(int((float(r["time_s"]) + offset_s) // interval_s) * interval_s))] += 1
+    if missing := sorted(set(want) - seen):
+        raise ValueError(f"counted_line {missing}: no crossings in {crossings_csv}")
+    return dict(out)
 
 
 def queues_at_green(by_track: dict[int, list[Point]], defs: Definitions, signal_log: Path, slot: str,
@@ -190,6 +224,8 @@ def queues_at_green(by_track: dict[int, list[Point]], defs: Definitions, signal_
                 continue
             dists = []
             for pts in by_track.values():
+                if pts[0].t > t0 + tolerance_s or pts[-1].t < t0 - tolerance_s:
+                    continue  # not on the road at this green
                 near = min(pts, key=lambda p: abs(p.t - t0))
                 if (abs(near.t - t0) <= tolerance_s and near.xy is not None and near.speed_kmh is not None
                         and near.speed_kmh <= defs.stopped_speed_kmh and app.contains(near.u, near.v)):
@@ -224,7 +260,8 @@ def run_delay_queue(tracks_csv: Path, definitions: Path, interval_s: float, sign
     vehicles = vehicle_delays(by_track, classes, defs)
     _write(out_dir / "vehicle_delay.csv", VEHICLE_FIELDS, vehicles)
     _write(out_dir / "stopped_delay.csv", DELAY_FIELDS,
-           interval_delays(vehicles, meta["slot"], interval_s, offset_s, defs))
+           interval_delays(vehicles, meta["slot"], interval_s, offset_s, defs,
+                           counted_vehicles(out_dir / "crossings.csv", defs, interval_s, offset_s)))
     n_queue = None
     if signal_log is not None:
         queues = queues_at_green(by_track, defs, signal_log, meta["slot"], tolerance_s=defs.speed_window_s / 2)

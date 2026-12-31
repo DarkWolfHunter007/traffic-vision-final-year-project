@@ -38,6 +38,42 @@ sources:
     covers: g/km factors (Table I); idle g/min (Annexure IV, not public)
     notes: docs/project/EMISSION_SOURCES.md. No values entered until the report is obtained (T49).
     date_added: 2026-10-14
+  hcm2000_nptel:
+    citation: >-
+      HCM 2000 signalised-intersection delay model, as given in NPTEL (IIT), Traffic Signal Design,
+      Module 7, Lecture 35, "Signalized Intersection Delay Models", section "HCM 2000 delay models".
+      https://archive.nptel.ac.in/content/storage2/courses/105101008/572_Delay_A/point8/point.html
+    covers: control delay per vehicle (uniform and overflow delay) for pre-timed signals
+    notes: >-
+      Approved by the user on 22 Dec 2026. Formulas read on the NPTEL page; the Highway Capacity Manual itself was
+      not consulted. The page gives no k for actuated control. Its worked example has a slip (it uses 1.16 in place
+      of g/C), so only the formulas are used.
+    date_added: 2026-12-22
+  kanagaraj_treiber_2018:
+    citation: >-
+      Kanagaraj V, Treiber M (2018). Self-Driven Particle Model for Mixed Traffic and Other Disordered Flows.
+      arXiv:1805.05076v1.
+    covers: vehicle size, time headway, minimum gap, acceleration and deceleration by class (Chennai, India)
+    notes: >-
+      Approved by the user on 22 Dec 2026. Table 1 read in the paper. IDM car-following parameters calibrated on a
+      250 m mid-block section, not at a signal. No trucks were observed.
+    date_added: 2026-12-22
+  irc_93_1985:
+    citation: >-
+      Indian Roads Congress, IRC 93-1985, "Guidelines on Design and Installation of Road Traffic Signals".
+      https://law.resource.org/pub/in/bis/irc/irc.gov.in.093.1985.pdf
+    covers: longest cycle, shortest green, pedestrian green, controller green range
+    notes: >-
+      Approved by the user on 31 Dec 2026. Pages 22, 29 and 37 read as page images; later amendments were not
+      checked. It asks for 3 cycle lengths a day (morning peak, afternoon off-peak, evening peak; clause 22.5).
+    date_added: 2026-12-31
+  irc_35_2015:
+    citation: >-
+      Indian Roads Congress, IRC 35:2015, "Code of Practice for Road Markings".
+      https://law.resource.org/pub/in/bis/irc/irc.gov.in.035.2015.pdf
+    covers: zebra crossing stripe width and gap, used only to check the scale of the road map
+    notes: Approved by the user on 31 Dec 2026. Page 107 read as a page image.
+    date_added: 2026-12-31
 
 values:
   # --- IRC SP 41 (1994), Chapter 7 -----------------------------------------
@@ -126,3 +162,72 @@ values:
     source: wri_shakti_2015
     ref: fuel CO2 factors
     status: reported
+
+  # --- Delay for the pre-SUMO scores (T28) -----------------------------------
+  hcm2000.delay_factors:
+    value: {k_pretimed: 0.50, i_isolated: 1.0}
+    unit: dimensionless
+    source: hcm2000_nptel
+    ref: Lecture 35, HCM 2000 delay models
+    status: verified
+    note: >-
+      d = d1 PF + d2 + d3; d1 = (C/2)(1 - g/C)^2 / (1 - min(1, X) g/C);
+      d2 = 900 T ((X - 1) + sqrt((X - 1)^2 + 8 k I X / (c T))), T in hours, c the capacity. Used with PF = 1, d3 = 0.
+
+  # --- SUMO vehicle types (T31, T33) -----------------------------------------
+  kt2018.vehicle_types:
+    # length and width (m), time headway T (s), minimum gap s0 (m), acceleration a and deceleration b (m/s2)
+    value:
+      motorcycle: {length_m: 1.8, width_m: 0.6, headway_s: 0.3, min_gap_m: 0.5, accel: 2.0, decel: 2.0}
+      car: {length_m: 4.2, width_m: 1.7, headway_s: 0.8, min_gap_m: 2.0, accel: 1.0, decel: 1.0}
+      bus: {length_m: 10.3, width_m: 2.1, headway_s: 1.0, min_gap_m: 2.0, accel: 1.0, decel: 1.0}
+      auto_rickshaw: {length_m: 2.6, width_m: 0.9, headway_s: 1.0, min_gap_m: 2.0, accel: 1.0, decel: 1.0}
+    unit: m, s, m/s2
+    source: kanagaraj_treiber_2018
+    ref: Table 1
+    status: verified
+    max_braking_decel: 9.0
+    note: no truck row; desired speeds in the table belong to that road and are not used
+
+  # --- Signal timing limits (IRC 93-1985) ------------------------------------
+  irc93.cycle_max_s:
+    value: 120
+    unit: s
+    source: irc_93_1985
+    ref: clause 22.2, p. 22
+    status: verified
+    multiple_of_s: 5
+    note: >-
+      "Recommended is preferably 120 seconds", so a recommendation, not a ban. Cycle lengths should be multiples
+      of five, rounded up.
+  irc93.vehicle_phase_min_s:
+    value: 16
+    unit: s
+    source: irc_93_1985
+    ref: Appendix 3, p. 37
+    status: verified
+  irc93.pedestrian_green:
+    value: {walking_speed_m_s: 1.2, reaction_s: 7}
+    unit: m/s and s
+    source: irc_93_1985
+    ref: clauses 22.1 and 22.2, pp. 21-22
+    status: verified
+    note: green time = width crossed / walking speed + reaction time
+  irc93.controller_green_range_s:
+    value: [10, 60]
+    unit: s
+    source: irc_93_1985
+    ref: section IV, item 1, p. 29
+    status: verified
+    note: >-
+      What the standard controller can be set to in each phase, in steps of 2 s. It is not a design limit on green;
+      using 60 s as the longest green is the project's proposal.
+
+  # --- Zebra stripes, a check of the road map only (IRC 35:2015) -------------
+  irc35.zebra_stripe_m:
+    value: {breadth: 0.5, gap: 0.5}
+    unit: m
+    source: irc_35_2015
+    ref: Table A.4, BM01 to BM03, p. 107
+    status: verified
+    note: the crossings at Pattom are assumed to be painted to this code; not measured on site

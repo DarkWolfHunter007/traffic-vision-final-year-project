@@ -7,3 +7,9 @@ new_track_thresh: 0.6
 match_iou: 0.2
 low_match_iou: 0.5
 track_buffer_s: 1.0
+one_box_iou: 0.6          # two boxes overlapping more than this are one vehicle (leave out to keep every box)
+# UVH-26 draws an oversized box of one fixed size around many buses. For these classes, a box that has a
+# box of the same class inside it is dropped: at least 90 % inside, and at least a fifth of its size.
+inner_box_classes: [bus, truck]
+inner_box_ios: 0.9
+inner_box_min_iou: 0.2

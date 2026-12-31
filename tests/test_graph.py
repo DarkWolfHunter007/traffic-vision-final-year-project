@@ -136,3 +136,40 @@ def test_cfr_output_must_differ_from_source():
     spec = {"nodes": {"cfr": {"type": "cfr", "params": {"video": "data/cfr/a.mp4", "out": "data/cfr/a.mp4", "slot": "t", "fps": 30}}}, "edges": []}
     with _pytest.raises(GraphError, match="same file as the Source Video"):
         validate_graph(spec)
+
+
+def test_delay_is_worked_out_again_after_a_recount(tmp_path, monkeypatch):
+    """Delay divides by the vehicles in crossings.csv, which no wire shows: counting must come first, and a new
+    count must not leave the old delays in place."""
+    from dataclasses import replace
+
+    from pattom.graph import engine
+
+    tracks, crossings, delays = (tmp_path / n for n in ("tracks.csv", "crossings.csv", "stopped_delay.csv"))
+    lines = tmp_path / "lines.yaml"
+
+    def track(inputs, p):
+        tracks.write_text("same tracks every time")
+        return {"tracks": str(tracks)}
+
+    def count(inputs, p):
+        crossings.write_text(lines.read_text())
+        return {"counts": str(crossings)}
+
+    def delay(inputs, p):
+        delays.write_text("delay from " + crossings.read_text())
+        return {"delays": str(delays)}
+
+    monkeypatch.setattr(engine, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setitem(NODE_TYPES, "track", replace(NODE_TYPES["track"], inputs=(), required=(), run=track))
+    monkeypatch.setitem(NODE_TYPES, "count", replace(NODE_TYPES["count"], run=count))
+    monkeypatch.setitem(NODE_TYPES, "delay_queue", replace(NODE_TYPES["delay_queue"], run=delay, gate_checker=None))
+    spec = {"nodes": {"t": {"type": "track"}, "a_delay": {"type": "delay_queue"},  # named so that it sorts before the count
+                      "z_count": {"type": "count", "params": {"lines": str(lines)}}},
+            "edges": [{"from": "t.tracks", "to": "a_delay.tracks"}, {"from": "t.tracks", "to": "z_count.tracks"}]}
+    for text in ("count 1", "count 2"):
+        lines.write_text(text)
+        r = run_graph(spec)
+        assert not r.errors and r.order.index("z_count") < r.order.index("a_delay")
+        assert delays.read_text() == f"delay from {text}"
+    assert run_graph(spec).status["a_delay"] == "cached"  # nothing changed, so nothing is repeated
