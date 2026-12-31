@@ -4,6 +4,20 @@ All notable changes since the restart on 14 Oct 2026. Newest first. Dates are th
 last block is the work of 25 Oct 2026 and is listed by theme because it was committed together.
 The earlier code base (phases 01 to 13, 1 to 14 Oct 2026) is in git history only.
 
+## 2026-12-31: West and the free lefts counted correctly
+
+- **Fix, changes results a lot:** West was counted at a place where most vehicles were not tracked yet. The count line
+  (`W_in`, a local setting) now stands inside the junction: 1,108 vehicles in the hour instead of 391, and a V/C of 0.89
+  to 0.97 instead of 0.31 to 0.38. West is now the fullest road. Checks: 97 % of the vehicles cross between the start
+  of West's green and 3 s after its red; one green counted by eye had at least 35 vehicles, the computer gives 33; only
+  2 vehicles in the hour turn from West to North. The hand count still has to confirm it.
+- North and East have a free left too (confirmed by the user). East's has its own lane and its own line now (115 in the
+  hour). North's shares the road, so `configs/indicators.yaml` can leave a movement out of V/C with
+  `exclude_movements: [free_left]`. North's V/C becomes 0.66 to 0.85; with the free left it was 0.81 to 1.06.
+- All other counts (`N_in`, `S_in`, `E_in`, `S_left_in`), delays, queues and CO₂ are unchanged. New results are in
+  `runs/offpeak/full_v2/`; the 23 Dec results stay in `runs/offpeak/full/`.
+- The draft options and the guide form (Version 5) and team guide (Version 4) were made again with the new counts.
+
 ## 2026-12-31: guide form, team guide and hand count
 
 - Added a two-page form for the guide (`outputs/Pattom_guide_confirmation.pdf`) and a 12-page team guide with forms to

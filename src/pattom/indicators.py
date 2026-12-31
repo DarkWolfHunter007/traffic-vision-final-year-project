@@ -23,7 +23,8 @@ Config file (configs/indicators.yaml):
       north: {width_m: 7.0, gradient_pct: 0.0, signal_head: N, queue_space_m: 80.0}
 
 An approach may add ``volume_lines: [S_in]`` to count only the named lines, so a free-left lane that does not obey
-the signal stays out of the signal's V/C.
+the signal stays out of the signal's V/C. ``exclude_movements: [free_left]`` does the same for a free left that shares
+its lanes with the traffic that needs the green. Vehicles whose movement was not seen still count.
 
 ``min_interval_s`` (optional) leaves out intervals shorter than this, such as the last seconds of a recording: a flow
 per hour from less than a few signal cycles says little.
@@ -42,6 +43,7 @@ from pathlib import Path
 import yaml
 
 from pattom import capacity as cap
+from pattom.counting import MOVEMENTS
 from pattom.register import Register
 from pattom.runmeta import RunMetadata, sha256_file
 from pattom.signals import load_log, summary
@@ -81,6 +83,10 @@ def load_config(path: Path) -> dict:
     cfg["approaches"] = active_approaches
     if cfg["effective_green"] not in GREEN_METHODS:
         raise ValueError(f"effective_green must be one of {GREEN_METHODS}")
+    for name, a in active_approaches.items():
+        wrong = set(a.get("exclude_movements") or []) - MOVEMENTS
+        if wrong:
+            raise ValueError(f"approach {name}: exclude_movements has unknown movement(s) {sorted(wrong)}")
     if cfg["volume_line_type"] not in ("arrival", "stop_line", "entry"):
         raise ValueError("volume_line_type must be arrival, stop_line or entry")
     return cfg
@@ -112,6 +118,8 @@ def build(run_dir: Path, cfg: dict, signal_log: Path, register: Register) -> lis
             continue
         only = cfg["approaches"][r["approach"]].get("volume_lines")
         if only and r["line_name"] not in only:
+            continue
+        if r["movement"] in (cfg["approaches"][r["approach"]].get("exclude_movements") or []):
             continue
         key = (r["approach"], float(r["interval_start_s"]), float(r["interval_end_s"]))
         if key[2] - key[1] < float(cfg.get("min_interval_s") or 0):
